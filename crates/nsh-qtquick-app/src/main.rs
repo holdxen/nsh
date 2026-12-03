@@ -4,9 +4,10 @@
 use std::{env, io, path::PathBuf, process::ExitCode};
 
 use nsh_engine::{App, Bundle, EngineConfig};
-use nsh_platform_qtquick::{AppOptions, run_app, set_ui_sets};
+use nsh_platform_qtquick::{AppOptions, init_logging, run_app, set_ui_sets};
 
 fn main() -> ExitCode {
+    init_logging();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

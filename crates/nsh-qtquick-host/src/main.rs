@@ -8,10 +8,12 @@ use std::{
 };
 
 use nsh_engine::{App, Bundle, EngineConfig};
-use nsh_platform_qtquick::{AppOptions, AppSource, run_app, set_ui_sets};
+use nsh_platform_qtquick::{AppOptions, AppSource, init_logging, run_app, set_ui_sets};
 
-/// `nsh-qtquick-host [--bundle <path>] [--dev-server <url>] [--trace]`.
+/// `nsh-platform-qtquick run <app> [--trace] [--window-size WxH]`, or
+/// `--bundle <path>` to run a bundle built by `nsh build`.
 pub fn main() -> ExitCode {
+    init_logging();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
