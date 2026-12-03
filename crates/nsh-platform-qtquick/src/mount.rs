@@ -316,10 +316,31 @@ impl Mounter {
         let Command::Desktop(desktop) = command else {
             return;
         };
+        use nsh_core::desktop::DesktopCommand;
+        if let DesktopCommand::PopupMenu { items, at } = &**desktop {
+            let mut data = MenuData {
+                wires: Vec::new(),
+                labels: Vec::new(),
+            };
+            flatten_menu(items, -1, &mut data.wires, &mut data.labels);
+            let origin = at.unwrap_or_else(|| point(px(0.0), px(0.0)));
+            let x = origin.x.0;
+            let y = origin.y.0;
+            surface.post(Work::Gui(Box::new(move || unsafe {
+                bridge::nsh_qt_popup_menu(
+                    surface,
+                    data.wires.as_ptr(),
+                    data.wires.len(),
+                    x,
+                    y,
+                    crate::app::menu_selected,
+                )
+            })));
+            return;
+        }
         if id == nsh_core::ROOT_ID {
             return;
         }
-        use nsh_core::desktop::DesktopCommand;
         match &**desktop {
             DesktopCommand::OpenWindow(open) => {
                 if !self.windows.contains(&id) {
@@ -857,6 +878,70 @@ impl Mounter {
             _ => {}
         }
         0
+    }
+}
+
+/// Menu wires borrow their labels; moving both together keeps the borrows
+/// valid, and the GUI thread only reads them during the menu call.
+struct MenuData {
+    wires: Vec<bridge::MenuItemWire>,
+    labels: Vec<String>,
+}
+
+// SAFETY: `labels` owns every byte `wires` points at, and both move together.
+unsafe impl Send for MenuData {}
+
+fn flatten_menu(
+    items: &[nsh_core::desktop::MenuItem],
+    parent: i32,
+    wires: &mut Vec<bridge::MenuItemWire>,
+    labels: &mut Vec<String>,
+) {
+    use nsh_core::desktop::MenuItem;
+    for item in items {
+        match item {
+            MenuItem::Separator => wires.push(bridge::MenuItemWire {
+                kind: 0,
+                flags: 0,
+                parent,
+                id: 0,
+                label: "".into(),
+            }),
+            MenuItem::Action(action) => {
+                labels.push(action.label.clone());
+                let mut flags = 0;
+                if action.enabled {
+                    flags |= 1;
+                }
+                if action.checked.unwrap_or(false) {
+                    flags |= 2;
+                }
+                wires.push(bridge::MenuItemWire {
+                    kind: 1,
+                    flags,
+                    parent,
+                    id: action.id,
+                    label: labels.last().unwrap().as_str().into(),
+                });
+            }
+            MenuItem::Submenu {
+                label,
+                enabled,
+                items,
+                ..
+            } => {
+                let index = wires.len() as i32;
+                labels.push(label.clone());
+                wires.push(bridge::MenuItemWire {
+                    kind: 2,
+                    flags: u8::from(*enabled),
+                    parent,
+                    id: 0,
+                    label: labels.last().unwrap().as_str().into(),
+                });
+                flatten_menu(items, index, wires, labels);
+            }
+        }
     }
 }
 

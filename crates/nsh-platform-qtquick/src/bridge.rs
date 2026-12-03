@@ -245,6 +245,20 @@ pub(crate) struct SurfaceCallbacks {
 }
 
 #[repr(C)]
+pub(crate) struct MenuItemWire {
+    // SAFETY: `label` borrows a string moved to the GUI thread alongside it.
+    pub(crate) kind: u8,
+    pub(crate) flags: u8,
+    pub(crate) parent: i32,
+    pub(crate) id: u32,
+    pub(crate) label: Bytes,
+}
+
+// SAFETY: These wire items borrow labels that are moved together to the
+// GUI thread and are only read during the menu call.
+unsafe impl Send for MenuItemWire {}
+
+#[repr(C)]
 pub(crate) struct SurfaceMetrics {
     pub(crate) width: f32,
     pub(crate) height: f32,
@@ -498,6 +512,14 @@ unsafe extern "C" {
     pub(crate) fn nsh_qt_clipboard_text() -> Bytes;
     pub(crate) fn nsh_qt_clipboard_set_text(text: Bytes);
     pub(crate) fn nsh_qt_pick_files(images: bool, multiple: bool) -> Bytes;
+    pub(crate) fn nsh_qt_popup_menu(
+        surface: Surface,
+        items: *const MenuItemWire,
+        count: usize,
+        x: f32,
+        y: f32,
+        selected: extern "C" fn(*mut c_void, u32),
+    );
     pub(crate) fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
     fn nsh_qt_clear(surface: Surface);
     pub(crate) fn nsh_qt_set_focus(surface: Surface, id: NodeId);

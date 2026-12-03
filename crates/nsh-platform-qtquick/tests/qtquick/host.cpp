@@ -1,6 +1,7 @@
 #include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QUrl>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QWheelEvent>

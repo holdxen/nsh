@@ -523,6 +523,19 @@ impl SurfaceMetrics {
     }
 }
 
+pub(crate) extern "C" fn menu_selected(context: *mut c_void, id: NodeId) {
+    // SAFETY: Qt calls on the GUI thread with a live session.
+    let cx = unsafe { &*context.cast::<Session>() };
+    let Some(control) = cx.control() else {
+        return;
+    };
+    control.dispatch_event(
+        nsh_core::ROOT_ID,
+        EventKind::Menu,
+        EventPayload::Map(vec![("id", PayloadValue::Number(f64::from(id)))]),
+    );
+}
+
 pub(crate) extern "C" fn input_composing(
     context: *mut c_void,
     _surface: Surface,

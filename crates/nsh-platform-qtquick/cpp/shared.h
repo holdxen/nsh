@@ -4,6 +4,7 @@
 #include <cstdint>
 
 class NshSurface;
+
 struct NshWindow;
 class QQuickItem;
 struct GlyphCache;
@@ -19,6 +20,17 @@ struct ImageData {
 struct Bytes {
     const std::uint8_t *data;
     std::size_t len;
+};
+
+// Flat menu tree: `parent` is the index of the owning submenu, -1 at the
+// top level. `kind` is 0 separator, 1 action, 2 submenu; `flags` has bit
+// 0 enabled and bit 1 checked.
+struct MenuItemWire {
+    std::uint8_t kind;
+    std::uint8_t flags;
+    std::int32_t parent;
+    std::uint32_t id;
+    Bytes label;
 };
 
 struct Rect {
@@ -196,6 +208,8 @@ Bytes nsh_qt_clipboard_text();
 void nsh_qt_clipboard_set_text(Bytes text);
 // Paths chosen in a native file dialog, separated by NUL bytes.
 Bytes nsh_qt_pick_files(bool images, bool multiple);
+void nsh_qt_popup_menu(NshSurface *surface, const MenuItemWire *items, std::size_t count,
+                       float x, float y, void (*selected)(void *, std::uint32_t));
 
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);
