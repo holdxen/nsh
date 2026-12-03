@@ -200,6 +200,7 @@ fn run(options: AppOptions, kind: LaunchKind) -> io::Result<()> {
 
     struct Launch {
         kind: Option<LaunchKind>,
+        asset_base: Option<AssetBase>,
         view: Option<AppView>,
         error: Option<io::Error>,
     }
@@ -214,6 +215,7 @@ fn run(options: AppOptions, kind: LaunchKind) -> io::Result<()> {
         let result = AppView::new().and_then(|mut view| {
             // SAFETY: The content item belongs to the window of this run.
             unsafe { view.set_parent_item(Some(parent)) };
+            view.set_asset_base(cx.asset_base.take());
             match kind {
                 LaunchKind::Config(config) => view.load(*config)?,
                 #[cfg(feature = "dev")]
@@ -245,6 +247,7 @@ fn run(options: AppOptions, kind: LaunchKind) -> io::Result<()> {
     let show = matches!(&kind, LaunchKind::Config(config) if matches!(config.app, nsh_engine::App::Rust(_)));
     let mut launch = Launch {
         kind: Some(kind),
+        asset_base: options.asset_base.clone(),
         view: None,
         error: None,
     };
