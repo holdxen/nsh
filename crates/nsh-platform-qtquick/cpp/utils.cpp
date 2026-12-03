@@ -255,6 +255,9 @@ public:
         focused = nullptr;
         if (window() && window()->mouseGrabberItem() == this)
             ungrabMouse();
+        // Native menus and the tray hold callbacks into the old session.
+        clearTray();
+        appMenu.reset();
         table->nodes.clear();
         // Canvases are children of the nodes just cleared; their bindings live
         // in this engine's context, so a later load gets a fresh engine.
