@@ -94,6 +94,7 @@ pub(crate) enum MountKind {
     Gradients,
     Image,
     Scroll,
+    Input,
 }
 
 #[repr(C)]
@@ -229,6 +230,10 @@ pub(crate) struct SurfaceCallbacks {
     /// bounds, scale, appearance, visibility, focus and minimization.
     pub(crate) window_metrics:
         Option<extern "C" fn(*mut c_void, NodeId, Rect, Rect, f32, bool, bool, bool, bool)>,
+    pub(crate) input_changed:
+        extern "C" fn(*mut c_void, Surface, NodeId, Bytes, u32, u32, u32, Rect, u8),
+    pub(crate) input_submit: extern "C" fn(*mut c_void, Surface, NodeId, Bytes, u32),
+    pub(crate) input_focus: extern "C" fn(*mut c_void, Surface, NodeId, bool),
 }
 
 #[repr(C)]
@@ -458,6 +463,7 @@ unsafe extern "C" {
         close_on_press: bool,
     );
     pub(crate) fn nsh_qt_window_set_bounds(window: Window, frame: Rect);
+    #[cfg(feature = "dev")]
     pub(crate) fn nsh_qt_window_resize(window: Window, width: i32, height: i32);
     pub(crate) fn nsh_qt_window_set_content_size(window: Window, width: f32, height: f32);
     pub(crate) fn nsh_qt_window_set_resizable(window: Window, resizable: bool);
@@ -484,6 +490,8 @@ unsafe extern "C" {
     pub(crate) fn nsh_qt_drop_bytes(data: *const u8);
     pub(crate) fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
     fn nsh_qt_clear(surface: Surface);
+    pub(crate) fn nsh_qt_input_value(surface: Surface, id: NodeId, text: Bytes, count: u32);
+    pub(crate) fn nsh_qt_input_content(surface: Surface, id: NodeId, content: Rect);
     pub(crate) fn nsh_qt_set_color_scheme(dark: bool);
     fn post_to_main_thread(
         surface: Surface,

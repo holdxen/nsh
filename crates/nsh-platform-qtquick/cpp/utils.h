@@ -4,11 +4,13 @@
 
 #include <QQuickItem>
 #include <QVector2D>
+#include <QString>
 
 class NshDecoration;
 class NshImageItem;
 class NshTransform;
 class NshGradient;
+class NshSurface;
 
 QColor nshColor(std::uint32_t rgba);
 
@@ -60,4 +62,31 @@ private:
     NshImageItem *image = nullptr;
     Decoration decoration{};
     void updateBackground();
+};
+
+// An editable text input. The engine owns the displayed text (a normal Text
+// mount item); this item owns the caret/selection and reports edits back.
+class NshInputItem : public NshItem {
+public:
+    NshInputItem(std::uint32_t id, std::uint8_t flags, std::uint32_t maxLength);
+
+    void configure(std::uint8_t flags, std::uint32_t maxLength);
+    // JS values based on an older edit count are stale and are dropped.
+    void setValue(Bytes text, std::uint32_t count);
+    void setContent(Rect content);
+    void edit(NshSurface &surface, int key, const QString &text);
+    void click(NshSurface &surface, QPointF local);
+
+private:
+    void report(NshSurface &surface, std::uint8_t reason);
+    Rect caretRect() const;
+    int toUtf16(int index) const;
+
+    QString text;
+    std::uint32_t count = 0;
+    int caret = 0;
+    int anchor = 0;
+    Rect content{};
+    std::uint8_t flags = 0;
+    std::uint32_t maxLength = 0;
 };

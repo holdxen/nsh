@@ -26,7 +26,7 @@ struct Rect {
 };
 
 enum class MountKind : std::uint8_t {
-    View, Text, Insert, Remove, Delete, Frame, Style, Content, Pointer, Overflow, Gradients, Image, Scroll,
+    View, Text, Insert, Remove, Delete, Frame, Style, Content, Pointer, Overflow, Gradients, Image, Scroll, Input,
 };
 
 struct Decoration {
@@ -109,6 +109,13 @@ struct SurfaceCallbacks {
     // `metrics` reports the surface instead.
     void (*window_metrics)(void *, std::uint32_t root, Rect frame, Rect content, float scale,
                            bool dark, bool visible, bool focused, bool minimized);
+    // An input's text changed. `count` grows with every user edit; JS values
+    // based on an older count are stale. `start`/`end` are UTF-16 offsets.
+    // `reason`: 1 = the text changed, 2 = only the caret/selection moved.
+    void (*input_changed)(void *, NshSurface *, std::uint32_t id, Bytes text, std::uint32_t count,
+                          std::uint32_t start, std::uint32_t end, Rect caret, std::uint8_t reason);
+    void (*input_submit)(void *, NshSurface *, std::uint32_t id, Bytes text, std::uint32_t count);
+    void (*input_focus)(void *, NshSurface *, std::uint32_t id, bool focused);
 };
 
 // The user asked to close an app window (`reason` matches CloseReason as a
@@ -181,6 +188,8 @@ void nsh_qt_drop_bytes(const std::uint8_t *data);
 
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);
+void nsh_qt_input_value(NshSurface *, std::uint32_t id, Bytes text, std::uint32_t count);
+void nsh_qt_input_content(NshSurface *, std::uint32_t id, Rect content);
 // GTK sets Gtk::Settings from the app's appearance; Qt's equivalent is the
 // process-wide style hint, so hosted controls and dialogs match the app.
 void nsh_qt_set_color_scheme(bool dark);

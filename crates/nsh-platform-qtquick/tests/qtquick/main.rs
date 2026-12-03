@@ -105,6 +105,26 @@ fn ModalWindows() -> impl IntoElement {
 }
 
 #[component]
+fn TypingField() -> impl IntoElement {
+    let value = signal(String::new());
+    view()
+        .flex_1()
+        .bg(move || {
+            if value.get() == "Hi" {
+                rgb(PRESSED_ONCE)
+            } else {
+                rgb(INITIAL)
+            }
+        })
+        .child(
+            nsh_core::element::input()
+                .flex_1()
+                .value(move || value.get())
+                .on_change(move |text: &str| value.set(text.to_owned())),
+        )
+}
+
+#[component]
 fn MixedText() -> impl IntoElement {
     view()
         .flex_1()
@@ -472,6 +492,27 @@ fn keys_reach_the_focused_view(window: NonNull<c_void>, parent: NonNull<c_void>)
     pixel(50, 88, 0xc81f4a);
 }
 
+fn typing_into_an_input(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 200, 110);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<TypingField>()))
+        .unwrap();
+    // Wait for the first batch before sending input to a mounted view.
+    assert!(unsafe { nsh_qt_test_color(window, 100, 100, INITIAL) });
+    // A click focuses the input; key events then edit its text.
+    // SAFETY: These target this test's live Qt window and surface.
+    unsafe {
+        nsh_qt_test_click(window, 40, 30);
+        nsh_qt_test_key(parent, i32::from(b'H'), c"H".as_ptr(), 0);
+        nsh_qt_test_key(parent, i32::from(b'i'), c"i".as_ptr(), 0);
+    }
+    assert!(unsafe { nsh_qt_test_color(window, 100, 100, PRESSED_ONCE) });
+}
+
 fn scrolls_its_content(window: NonNull<c_void>, parent: NonNull<c_void>) {
     let mut app = AppView::new().unwrap();
     // SAFETY: The QML host lends a live parent for this test.
@@ -817,6 +858,7 @@ extern "C" fn test(
         embedded_apps_share_a_window(window, left, right);
         gradient_backgrounds(window, left);
         keys_reach_the_focused_view(window, left);
+        typing_into_an_input(window, left);
         scrolls_its_content(window, left);
         shows_pictures(window, left);
         draws_view_decorations(window, left);

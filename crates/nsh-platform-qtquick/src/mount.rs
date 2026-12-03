@@ -16,8 +16,8 @@ use nsh_engine::EngineControl;
 use crate::{
     app::Session,
     bridge::{
-        Decoration, GradientLayer, GradientStop, Hit, MountKind as Kind, MountOp, PointerEvent,
-        Rect, Surface, Transform, VisualStyle,
+        self, Decoration, GradientLayer, GradientStop, Hit, MountKind as Kind, MountOp,
+        PointerEvent, Rect, Surface, Transform, VisualStyle,
     },
     scroll::{self, Host, ScrollView},
     text::Paint,
@@ -357,6 +357,33 @@ impl Mounter {
                     let item = self.interaction(*id);
                     item.tracks_pressed = states & PRESSED != 0;
                     item.tracks_focus = *states != 0;
+                    continue;
+                }
+                MountItem::Input { id, config } => {
+                    let mut flags = 0;
+                    if config.editable {
+                        flags |= 1;
+                    }
+                    if config.secure {
+                        flags |= 2;
+                    }
+                    if config.multiline {
+                        flags |= 4;
+                    }
+                    MountOp {
+                        flags,
+                        style: config.max_length.unwrap_or(0),
+                        ..MountOp::new(Kind::Input, *id)
+                    }
+                }
+                MountItem::InputValue { id, text, count } => {
+                    unsafe {
+                        bridge::nsh_qt_input_value(surface, *id, text.as_str().into(), *count)
+                    };
+                    continue;
+                }
+                MountItem::InputContent { id, content } => {
+                    unsafe { bridge::nsh_qt_input_content(surface, *id, (*content).into()) };
                     continue;
                 }
                 MountItem::Appearance { appearance } => {

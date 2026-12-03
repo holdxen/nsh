@@ -14,8 +14,8 @@ use std::{
 };
 
 use nsh_core::{
-    MountBatch, NO_NATIVE_HEADER, ROOT_ID,
-    geometry::{Size, px},
+    EventKind, EventPayload, MountBatch, NO_NATIVE_HEADER, NodeId, PayloadValue, ROOT_ID,
+    geometry::{Bounds, Size, point, px},
     image::loader::{AssetBase, Context},
     main_thread::MainThreadTask,
     platform::{Appearance, ColorScheme, Environment, Idiom, Os},
@@ -98,6 +98,9 @@ impl AppView {
             focus: crate::keys::focus,
             key: crate::keys::key,
             window_metrics: None,
+            input_changed,
+            input_submit,
+            input_focus,
         };
         // SAFETY: The boxed context lives until the native surface is destroyed.
         let native = unsafe { bridge::nsh_qt_new(ROOT_ID, (&raw mut *session).cast(), callbacks) };
@@ -510,6 +513,98 @@ impl SurfaceMetrics {
             ColorScheme::Light
         };
     }
+}
+
+fn input_bounds(rect: crate::bridge::Rect) -> Bounds<nsh_core::Points> {
+    Bounds::new(
+        point(px(rect.x), px(rect.y)),
+        Size::new(px(rect.width), px(rect.height)),
+    )
+}
+
+/// An input's text, caret or selection changed on the Qt GUI thread.
+pub(crate) extern "C" fn input_changed(
+    context: *mut c_void,
+    _surface: Surface,
+    id: NodeId,
+    bytes: crate::bridge::Bytes,
+    count: u32,
+    start: u32,
+    end: u32,
+    caret: crate::bridge::Rect,
+    reason: u8,
+) {
+    // SAFETY: Qt calls with a live session and UTF-8 bytes valid for this call.
+    let cx = unsafe { &*context.cast::<Session>() };
+    let Some(control) = cx.control() else {
+        return;
+    };
+    if reason == 1 {
+        let text = unsafe { bytes.as_str() }.to_owned();
+        control.dispatch_event(
+            id,
+            EventKind::ChangeText,
+            EventPayload::Text { text, count },
+        );
+    }
+    control.dispatch_event(
+        id,
+        EventKind::SelectionChange,
+        EventPayload::Map(vec![
+            ("start", PayloadValue::Number(f64::from(start))),
+            ("end", PayloadValue::Number(f64::from(end))),
+        ]),
+    );
+    control.dispatch_event(
+        id,
+        EventKind::CaretMove,
+        EventPayload::caret(input_bounds(caret)),
+    );
+}
+
+pub(crate) extern "C" fn input_submit(
+    context: *mut c_void,
+    _surface: Surface,
+    id: NodeId,
+    bytes: crate::bridge::Bytes,
+    count: u32,
+) {
+    // SAFETY: Qt calls with a live session and UTF-8 bytes valid for this call.
+    let cx = unsafe { &*context.cast::<Session>() };
+    let Some(control) = cx.control() else {
+        return;
+    };
+    let text = unsafe { bytes.as_str() }.to_owned();
+    control.dispatch_event(
+        id,
+        EventKind::SubmitEditing,
+        EventPayload::Text { text, count },
+    );
+}
+
+pub(crate) extern "C" fn input_focus(
+    context: *mut c_void,
+    _surface: Surface,
+    id: NodeId,
+    focused: bool,
+) {
+    if id == 0 {
+        return;
+    }
+    // SAFETY: Qt calls with a live session on the GUI thread.
+    let cx = unsafe { &*context.cast::<Session>() };
+    let Some(control) = cx.control() else {
+        return;
+    };
+    control.dispatch_event(
+        id,
+        if focused {
+            EventKind::Focus
+        } else {
+            EventKind::Blur
+        },
+        EventPayload::None,
+    );
 }
 
 extern "C" fn update_metrics(context: *mut c_void, metrics: SurfaceMetrics) {

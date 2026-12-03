@@ -117,6 +117,9 @@ impl Windows {
             focus: crate::keys::focus,
             key: crate::keys::key,
             window_metrics: Some(metrics),
+            input_changed: crate::app::input_changed,
+            input_submit: crate::app::input_submit,
+            input_focus: crate::app::input_focus,
         };
         let context = session as *const Session as *mut c_void;
         // SAFETY: All of this runs on the Qt GUI thread with a live session

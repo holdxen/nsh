@@ -7,6 +7,7 @@
 #include <QBuffer>
 
 #include <QGuiApplication>
+#include <QFontMetricsF>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QQuickWindow>
@@ -22,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -240,6 +242,8 @@ protected:
 
     void keyPressEvent(QKeyEvent *event) override {
         sendKey(*this, event, 1);
+        if (auto *input = dynamic_cast<NshInputItem *>(focused))
+            input->edit(*this, event->key(), event->text());
         event->accept();
     }
 
@@ -342,11 +346,19 @@ private:
     void setFocusItem(NshItem *item) {
         if (focused == item)
             return;
-        if (auto *old = focused)
-            old->focused = false;
+        if (auto *old = dynamic_cast<NshInputItem *>(focused)) {
+            if (callbacks.input_focus)
+                callbacks.input_focus(context, this, old->id, false);
+        }
+        if (focused)
+            focused->focused = false;
         focused = item;
         if (item)
             item->focused = true;
+        if (auto *input = dynamic_cast<NshInputItem *>(item)) {
+            if (callbacks.input_focus)
+                callbacks.input_focus(context, this, input->id, true);
+        }
         callbacks.focus(context, this, item ? item->id : 0);
     }
 
@@ -370,6 +382,23 @@ private:
 public:
     NshItem *nodeFor(std::uint32_t id) { return node(id); }
     void reportMetricsNow() { reportMetrics(); }
+
+    void inputChanged(NshInputItem *item, Bytes text, std::uint32_t count, std::uint32_t start,
+                      std::uint32_t end, Rect caret, std::uint8_t reason) {
+        if (callbacks.input_changed)
+            callbacks.input_changed(context, this, item->id, text, count, start, end, caret, reason);
+    }
+
+    void inputSubmit(NshInputItem *item, Bytes text, std::uint32_t count) {
+        if (callbacks.input_submit)
+            callbacks.input_submit(context, this, item->id, text, count);
+    }
+
+    void inputFocus(NshInputItem *item, bool focused) {
+        if (callbacks.input_focus)
+            callbacks.input_focus(context, this, item ? item->id : 0, focused);
+    }
+
     const std::shared_ptr<NshItemTable> table;
 
 private:
@@ -388,6 +417,30 @@ private:
     }
 
     void apply(const MountOp &op, const VisualStyle *styles, const Transform *transforms, Gradients gradients) {
+        if (op.kind == MountKind::Input) {
+            if (table->rootFor(op.id))
+                return;
+            if (op.id >= table->nodes.size())
+                table->nodes.resize(std::size_t(op.id) + 1);
+            // The Create op may already have made a plain view for this id.
+            auto *old = node(op.id);
+            auto *parent = old ? old->parentItem() : nullptr;
+            const auto position = old ? old->position() : QPointF();
+            const auto viewSize = old ? old->size() : QSizeF();
+            const bool visible = !old || old->isVisible();
+            const qreal opacity = old ? old->opacity() : 1.0;
+            const bool clips = old && old->clip();
+            table->nodes[op.id] = std::make_unique<NshInputItem>(op.id, op.flags, op.style);
+            auto *input = static_cast<NshInputItem *>(table->nodes[op.id].get());
+            if (parent)
+                input->setParentItem(parent);
+            input->setPosition(position);
+            input->setSize(viewSize);
+            input->setVisible(visible);
+            input->setOpacity(opacity);
+            input->setClip(clips);
+            return;
+        }
         if (op.kind == MountKind::View || op.kind == MountKind::Text) {
             // Images and scroll views are built like views; their kinds
             // only set their behaviour.
@@ -451,6 +504,8 @@ private:
             break;
         case MountKind::Image:
             break;
+        case MountKind::Input:
+            break;
         case MountKind::Scroll:
             item->scrolls = true;
             item->setContentOffset(r.x, r.y);
@@ -482,8 +537,20 @@ private:
             PointerPhase::Down, modifiers(event->modifiers()), clicks,
             float(pressPosition.x()), float(pressPosition.y()), hits.data(), hits.size(),
         });
-        if (pressed)
+        if (pressed) {
             setFocusItem(node(pressed));
+        } else {
+            // Inputs need no press handler to take the keyboard focus.
+            for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
+                auto *candidate = node(it->id);
+                if (auto *input = dynamic_cast<NshInputItem *>(candidate)) {
+                    setFocusItem(input);
+                    break;
+                }
+            }
+        }
+        if (auto *input = dynamic_cast<NshInputItem *>(focused))
+            input->click(*this, input->mapFromItem(this, pressPosition));
         return pressed != 0;
     }
 
@@ -566,6 +633,160 @@ struct NshWindow {
     std::unique_ptr<NshQuickWindow> window;
     std::unique_ptr<NshSurface> surface;
 };
+
+// Input flags from Rust: bit 0 editable, bit 1 secure, bit 2 multiline.
+namespace {
+constexpr std::uint8_t EDITABLE = 1;
+constexpr std::uint8_t MULTILINE = 4;
+} // namespace
+
+NshInputItem::NshInputItem(std::uint32_t id, std::uint8_t flags, std::uint32_t maxLength)
+    : NshItem(id) {
+    configure(flags, maxLength);
+}
+
+void NshInputItem::configure(std::uint8_t flags, std::uint32_t maxLength) {
+    this->flags = flags;
+    this->maxLength = maxLength;
+}
+
+void NshInputItem::setValue(Bytes value, std::uint32_t count) {
+    // A JS value built from an older edit is stale; the platform's text wins.
+    if (count < this->count)
+        return;
+    text = QString::fromUtf8(reinterpret_cast<const char *>(value.data), int(value.len));
+    this->count = count;
+    if (caret > text.size() || anchor > text.size()) {
+        caret = text.size();
+        anchor = caret;
+    }
+}
+
+void NshInputItem::setContent(Rect content) {
+    this->content = content;
+}
+
+int NshInputItem::toUtf16(int index) const {
+    // QString indexes UTF-16 code units, which is what the core expects.
+    return index;
+}
+
+Rect NshInputItem::caretRect() const {
+    const QFontMetricsF metrics(QGuiApplication::font());
+    const float x = float(metrics.horizontalAdvance(text.left(caret)));
+    return {content.x + x, content.y, 1.0f, float(metrics.height())};
+}
+
+void NshInputItem::report(NshSurface &surface, std::uint8_t reason) {
+    const QByteArray bytes = text.toUtf8();
+    surface.inputChanged(this,
+                         {reinterpret_cast<const std::uint8_t *>(bytes.constData()),
+                          std::size_t(bytes.size())},
+                         count,
+                         std::uint32_t(toUtf16(std::min(caret, anchor))),
+                         std::uint32_t(toUtf16(std::max(caret, anchor))), caretRect(), reason);
+}
+
+void NshInputItem::edit(NshSurface &surface, int key, const QString &insert) {
+    const bool editable = flags & EDITABLE;
+    const int length = text.size();
+    const int start = std::min(caret, anchor);
+    const int end = std::max(caret, anchor);
+    const qsizetype capacity = maxLength == 0
+                                   ? std::numeric_limits<qsizetype>::max()
+                                   : qsizetype(maxLength) - (length - (end - start));
+    bool changed = false;
+    bool moved = false;
+
+    switch (key) {
+    case Qt::Key_Backspace:
+        if (editable && start != end) {
+            text.remove(start, end - start);
+            caret = anchor = start;
+            changed = true;
+        } else if (editable && caret > 0) {
+            text.remove(caret - 1, 1);
+            caret = anchor = caret - 1;
+            changed = true;
+        }
+        break;
+    case Qt::Key_Delete:
+        if (editable && start != end) {
+            text.remove(start, end - start);
+            caret = anchor = start;
+            changed = true;
+        } else if (editable && caret < length) {
+            text.remove(caret, 1);
+            changed = true;
+        }
+        break;
+    case Qt::Key_Left:
+        caret = anchor = std::max(0, caret - 1);
+        moved = true;
+        break;
+    case Qt::Key_Right:
+        caret = anchor = std::min(length, caret + 1);
+        moved = true;
+        break;
+    case Qt::Key_Home:
+        caret = anchor = 0;
+        moved = true;
+        break;
+    case Qt::Key_End:
+        caret = anchor = length;
+        moved = true;
+        break;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        if (flags & MULTILINE) {
+            if (editable && capacity > 0) {
+                text.insert(caret, QStringLiteral("\n"));
+                ++caret;
+                anchor = caret;
+                changed = true;
+            }
+        } else {
+            const QByteArray bytes = text.toUtf8();
+            surface.inputSubmit(this,
+                                {reinterpret_cast<const std::uint8_t *>(bytes.constData()),
+                                 std::size_t(bytes.size())}, count);
+        }
+        break;
+    default:
+        if (editable && !insert.isEmpty()) {
+            const QString replacement = insert.left(qMax<qsizetype>(0, qMin(insert.size(), capacity)));
+            if (!replacement.isEmpty()) {
+                text.replace(start, end - start, replacement);
+                caret = anchor = start + replacement.size();
+                changed = true;
+            }
+        }
+        break;
+    }
+
+    if (changed) {
+        ++count;
+        report(surface, 1);
+    } else if (moved) {
+        report(surface, 2);
+    }
+}
+
+void NshInputItem::click(NshSurface &surface, QPointF local) {
+    const QFontMetricsF metrics(QGuiApplication::font());
+    const float x = float(local.x()) - content.x;
+    int at = 0;
+    float width = 0;
+    while (at < text.size()) {
+        const float next = width + float(metrics.horizontalAdvance(text.at(at)));
+        if (next > x)
+            break;
+        width = next;
+        ++at;
+    }
+    caret = anchor = at;
+    report(surface, 2);
+}
 
 int nsh_qt_run(Bytes title, int width, int height, bool show, void *context,
                bool (*open)(void *, QQuickItem *), void (*close)(void *)) {
@@ -797,6 +1018,18 @@ SurfaceMetrics nsh_qt_metrics(const NshSurface *surface) {
 
 void nsh_qt_clear(NshSurface *surface) {
     surface->clear();
+}
+
+void nsh_qt_input_value(NshSurface *surface, std::uint32_t id, Bytes text, std::uint32_t count) {
+    auto *item = surface ? surface->nodeFor(id) : nullptr;
+    if (auto *input = dynamic_cast<NshInputItem *>(item))
+        input->setValue(text, count);
+}
+
+void nsh_qt_input_content(NshSurface *surface, std::uint32_t id, Rect content) {
+    auto *item = surface ? surface->nodeFor(id) : nullptr;
+    if (auto *input = dynamic_cast<NshInputItem *>(item))
+        input->setContent(content);
 }
 
 void nsh_qt_set_color_scheme(bool dark) {
