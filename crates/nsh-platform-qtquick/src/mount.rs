@@ -262,10 +262,26 @@ impl Mounter {
                                 post(crate::image::Loaded {
                                     id,
                                     generation,
+                                    placeholder: false,
                                     result,
                                 })
                             }));
                         }
+                    }
+                    if let Some((request, generation)) =
+                        item.image.placeholder_request(&session.image_context(true))
+                    {
+                        let post = session.poster();
+                        let id = *id;
+                        item.image.placeholder_ticket =
+                            Some(crate::image::start(request, move |result| {
+                                post(crate::image::Loaded {
+                                    id,
+                                    generation,
+                                    placeholder: true,
+                                    result,
+                                })
+                            }));
                     }
                     if let Some((picture, bounds)) = item.image.shown() {
                         let pixels = picture.pixels();
@@ -340,6 +356,7 @@ impl Mounter {
                     item.image.mount(
                         *id,
                         source.clone(),
+                        options.placeholder.clone(),
                         *resize_mode,
                         options.position,
                         size,
@@ -354,9 +371,25 @@ impl Mounter {
                             post(crate::image::Loaded {
                                 id,
                                 generation,
+                                placeholder: false,
                                 result,
                             })
                         }));
+                    }
+                    if let Some((request, generation)) =
+                        item.image.placeholder_request(&session.image_context(true))
+                    {
+                        let post = session.poster();
+                        let id = *id;
+                        item.image.placeholder_ticket =
+                            Some(crate::image::start(request, move |result| {
+                                post(crate::image::Loaded {
+                                    id,
+                                    generation,
+                                    placeholder: true,
+                                    result,
+                                })
+                            }));
                     }
                     MountOp::new(Kind::Image, *id)
                 }
@@ -770,7 +803,11 @@ impl Mounter {
         let _ = events;
         match loaded.result {
             Ok((picture, lease)) => {
-                if !item.image.accept(loaded.generation, picture, lease) {
+                if loaded.placeholder {
+                    let _ = item
+                        .image
+                        .accept_placeholder(loaded.generation, picture, lease);
+                } else if !item.image.accept(loaded.generation, picture, lease) {
                     return;
                 }
                 let natural = item.image.natural();

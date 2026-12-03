@@ -125,6 +125,16 @@ fn TypingField() -> impl IntoElement {
 }
 
 #[component]
+fn PlaceholderPicture() -> impl IntoElement {
+    view().flex_1().bg(rgb(0xffffff)).child(
+        image("asset:/missing.png")
+            .w(px(80.0))
+            .h(px(80.0))
+            .placeholder(rgba_picture()),
+    )
+}
+
+#[component]
 fn RoundedPicture() -> impl IntoElement {
     view().flex_1().bg(rgb(0xffffff)).child(
         image(rgba_picture())
@@ -552,6 +562,18 @@ fn ime_commit_reaches_the_input(window: NonNull<c_void>, parent: NonNull<c_void>
     assert!(unsafe { nsh_qt_test_color(window, 100, 100, PRESSED_ONCE) });
 }
 
+fn placeholders_show_while_the_image_is_missing(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 200, 110);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<PlaceholderPicture>()))
+        .unwrap();
+    assert!(unsafe { nsh_qt_test_color(window, 40, 50, 0xdc283c) });
+}
+
 fn pictures_clip_to_rounded_corners(window: NonNull<c_void>, parent: NonNull<c_void>) {
     let mut app = AppView::new().unwrap();
     // SAFETY: The QML host lends a live parent for this test.
@@ -938,6 +960,7 @@ extern "C" fn test(
         tab_moves_between_inputs(window, left);
         ime_commit_reaches_the_input(window, left);
         pictures_clip_to_rounded_corners(window, left);
+        placeholders_show_while_the_image_is_missing(window, left);
         scrolls_its_content(window, left);
         shows_pictures(window, left);
         draws_view_decorations(window, left);

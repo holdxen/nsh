@@ -115,6 +115,7 @@ fn straight(rgba: &[u8]) -> Vec<u8> {
 pub(crate) struct Loaded {
     pub(crate) id: NodeId,
     pub(crate) generation: u64,
+    pub(crate) placeholder: bool,
     pub(crate) result: Result<(Picture, Lease), String>,
 }
 
@@ -122,16 +123,21 @@ pub(crate) struct Loaded {
 #[derive(Default)]
 pub(crate) struct ImageState {
     source: Option<ImageSource>,
+    placeholder: Option<ImageSource>,
     mode: ResizeMode,
     position: nsh_core::ObjectPosition,
     size: Size<Points>,
     scale: f32,
     generation: u64,
+    placeholder_generation: u64,
     pub(crate) events: nsh_core::EventMask,
     pub(crate) id: NodeId,
     pub(crate) ticket: Option<Ticket>,
+    pub(crate) placeholder_ticket: Option<Ticket>,
     picture: Option<Picture>,
+    placeholder_picture: Option<Picture>,
     lease: Option<Lease>,
+    placeholder_lease: Option<Lease>,
 }
 
 impl ImageState {
@@ -141,10 +147,12 @@ impl ImageState {
 
     /// The view's source or fit changed: the picture loads again, unless
     /// only its place or size did.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn mount(
         &mut self,
         id: NodeId,
         source: Option<ImageSource>,
+        placeholder: Option<ImageSource>,
         mode: ResizeMode,
         position: nsh_core::ObjectPosition,
         size: Size<Points>,
@@ -155,7 +163,13 @@ impl ImageState {
             self.lease = None;
             self.generation += 1;
         }
+        if placeholder != self.placeholder {
+            self.placeholder_picture = None;
+            self.placeholder_lease = None;
+            self.placeholder_generation += 1;
+        }
         self.source = source;
+        self.placeholder = placeholder;
         self.mode = mode;
         self.position = position;
         self.id = id;
@@ -172,18 +186,32 @@ impl ImageState {
         self.size = size;
         self.scale = scale;
         self.generation += 1;
+        self.placeholder_generation += 1;
         self.ticket = None;
+        self.placeholder_ticket = None;
     }
 
     /// The picture shown and where the fit puts it in the view.
     pub(crate) fn shown(&self) -> Option<(Picture, nsh_core::geometry::Bounds<Points>)> {
-        let picture = self.picture.clone()?;
+        let picture = self
+            .picture
+            .clone()
+            .or_else(|| self.placeholder_picture.clone())?;
         let natural = match picture_natural(&picture) {
             Natural::Pixels(w, h) => Size::new(Points(w as f32), Points(h as f32)),
             Natural::Vector(points) => points,
         };
         let bounds = self.mode.fit(natural, self.size, self.position);
         Some((picture, bounds))
+    }
+
+    /// The placeholder's request, shown until the real picture arrives.
+    pub(crate) fn placeholder_request(&self, context: &Context) -> Option<(Request, u64)> {
+        let source = self.placeholder.as_ref()?;
+        Some((
+            self.request_for(source, context)?,
+            self.placeholder_generation,
+        ))
     }
 
     /// The image's request at its size, once per mount and size.
@@ -227,6 +255,20 @@ impl ImageState {
         }
         self.picture = Some(picture);
         self.lease = Some(lease);
+        true
+    }
+
+    pub(crate) fn accept_placeholder(
+        &mut self,
+        generation: u64,
+        picture: Picture,
+        lease: Lease,
+    ) -> bool {
+        if generation != self.placeholder_generation {
+            return false;
+        }
+        self.placeholder_picture = Some(picture);
+        self.placeholder_lease = Some(lease);
         true
     }
 
