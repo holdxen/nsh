@@ -188,6 +188,8 @@ void nsh_qt_drop_bytes(const std::uint8_t *data);
 
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);
+void nsh_qt_set_focus(NshSurface *, std::uint32_t id);
+std::uint32_t nsh_qt_focused(const NshSurface *);
 void nsh_qt_input_value(NshSurface *, std::uint32_t id, Bytes text, std::uint32_t count);
 void nsh_qt_input_content(NshSurface *, std::uint32_t id, Rect content);
 // GTK sets Gtk::Settings from the app's appearance; Qt's equivalent is the

@@ -6,6 +6,8 @@
 #include <QWheelEvent>
 #include <QKeyEvent>
 
+#include "../../cpp/shared.h"
+
 // Enable the QWindow overloads in Qt Test's headers in this Cargo build.
 #define QT_GUI_LIB
 #include <QtTest/qtestmouse.h>
@@ -181,6 +183,13 @@ extern "C" void nsh_qt_test_wheel(QQuickItem *container, int x, int y, int angle
 }
 
 // Sends the key to the surface's focused item as the window would.
+extern "C" std::uint32_t nsh_qt_test_focused(QQuickItem *container) {
+    const auto children = container->childItems();
+    if (children.isEmpty())
+        return 0;
+    return nsh_qt_focused(reinterpret_cast<NshSurface *>(children.first()));
+}
+
 extern "C" void nsh_qt_test_key(QQuickItem *container, int key, const char *text, int modifiers) {
     const auto children = container->childItems();
     if (children.isEmpty())

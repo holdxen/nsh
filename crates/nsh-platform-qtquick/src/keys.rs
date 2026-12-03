@@ -34,9 +34,18 @@ pub(crate) extern "C" fn key(
     let Some(control) = cx.control() else {
         return;
     };
-    let _ = surface;
     // SAFETY: Qt lends the key's bytes for this call.
     let key = unsafe { bytes.as_str() };
+    if kind == 1 && key == "Tab" {
+        // Tab moves between mounted focus stops; it does not go to the app.
+        let backward = modifiers & 1 != 0;
+        let next = cx.mounter.borrow().focus_next(backward);
+        if let Some(next) = next {
+            // SAFETY: Qt calls with a live surface on its GUI thread.
+            unsafe { crate::bridge::nsh_qt_set_focus(surface, next) };
+        }
+        return;
+    }
     let mut event = CoreKeyEvent::default();
     event.key = nsh_core::element::SharedString::from(key.to_owned());
     event.modifiers = Modifiers {

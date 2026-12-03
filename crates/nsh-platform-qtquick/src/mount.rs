@@ -30,6 +30,8 @@ struct Interaction {
     disabled: bool,
     tracks_pressed: bool,
     tracks_focus: bool,
+    focusable: Option<bool>,
+    input: bool,
     size: Size<Points>,
     gradients: Option<Arc<Effects>>,
     image: crate::image::ImageState,
@@ -53,6 +55,8 @@ pub(crate) struct Mounter {
     moved: Vec<(NodeId, f32, f32)>,
     /// The view with the keyboard focus.
     focused: NodeId,
+    /// Mount order of views that may be Tab stops.
+    focus_order: Vec<NodeId>,
     /// The roots of the app's windows of its own (`<Window>`, `Window.open`)
     /// that are open. They share the surface, so each fills it.
     windows: Vec<NodeId>,
@@ -76,6 +80,33 @@ impl Mounter {
         self.interactions
             .get(id as usize)
             .is_some_and(|item| item.tracks_focus)
+    }
+
+    /// Whether `id` is a stop of the keyboard focus chain.
+    fn focus_stop(&self, id: NodeId) -> Option<NodeId> {
+        let item = self.interactions.get(id as usize)?;
+        let takes_press = item.events.contains(EventKind::Press);
+        (!item.disabled && (item.input || item.focusable.unwrap_or(takes_press))).then_some(id)
+    }
+
+    /// The next (or previous) Tab stop, wrapping around.
+    pub(crate) fn focus_next(&self, backward: bool) -> Option<NodeId> {
+        let stops: Vec<_> = self
+            .focus_order
+            .iter()
+            .filter_map(|&id| self.focus_stop(id))
+            .collect();
+        if stops.is_empty() {
+            return None;
+        }
+        let at = stops.iter().position(|&id| id == self.focused);
+        let next = match at {
+            Some(index) if backward => (index + stops.len() - 1) % stops.len(),
+            Some(index) => (index + 1) % stops.len(),
+            None if backward => stops.len() - 1,
+            None => 0,
+        };
+        Some(stops[next])
     }
 
     /// Places a scroll view's children at its offset: the surface shifts
@@ -113,6 +144,19 @@ impl Mounter {
         id: NodeId,
         command: &Command,
     ) {
+        match command {
+            Command::Focus => {
+                if let Some(node) = self.focus_stop(id) {
+                    unsafe { bridge::nsh_qt_set_focus(surface, node) };
+                }
+                return;
+            }
+            Command::Blur => {
+                unsafe { bridge::nsh_qt_set_focus(surface, 0) };
+                return;
+            }
+            _ => {}
+        }
         let Command::Desktop(desktop) = command else {
             return;
         };
@@ -150,6 +194,9 @@ impl Mounter {
         for item in &batch.items {
             let op = match item {
                 MountItem::Create { id, kind } => {
+                    if *id != nsh_core::ROOT_ID && !self.focus_order.contains(id) {
+                        self.focus_order.push(*id);
+                    }
                     *self.interaction(*id) = Interaction::default();
                     let kind = if matches!(kind, ViewKind::Text) {
                         Kind::Text
@@ -171,6 +218,7 @@ impl Mounter {
                 MountItem::Delete { id } => {
                     *self.interaction(*id) = Interaction::default();
                     self.windows.retain(|window| window != id);
+                    self.focus_order.retain(|stop| stop != id);
                     session.with_windows(|windows| windows.remove(control, *id));
                     MountOp::new(Kind::Delete, *id)
                 }
@@ -360,6 +408,7 @@ impl Mounter {
                     continue;
                 }
                 MountItem::Input { id, config } => {
+                    self.interaction(*id).input = true;
                     let mut flags = 0;
                     if config.editable {
                         flags |= 1;
@@ -397,6 +446,7 @@ impl Mounter {
                 MountItem::ViewProps { id, props } => {
                     let cx = self.interaction(*id);
                     cx.disabled = props.accessibility.state.disabled;
+                    cx.focusable = props.focusable;
                     cx.hit_slop = props.hit_slop;
                     let flags = match props.pointer_events {
                         PointerEvents::None => 1,

@@ -381,6 +381,8 @@ private:
 
 public:
     NshItem *nodeFor(std::uint32_t id) { return node(id); }
+    void setFocusFor(std::uint32_t id) { setFocusItem(id ? node(id) : nullptr); }
+    std::uint32_t focusedId() const { return focused ? focused->id : 0; }
     void reportMetricsNow() { reportMetrics(); }
 
     void inputChanged(NshInputItem *item, Bytes text, std::uint32_t count, std::uint32_t start,
@@ -688,6 +690,8 @@ void NshInputItem::report(NshSurface &surface, std::uint8_t reason) {
 }
 
 void NshInputItem::edit(NshSurface &surface, int key, const QString &insert) {
+    if (key == Qt::Key_Tab || key == Qt::Key_Backtab)
+        return;
     const bool editable = flags & EDITABLE;
     const int length = text.size();
     const int start = std::min(caret, anchor);
@@ -1018,6 +1022,15 @@ SurfaceMetrics nsh_qt_metrics(const NshSurface *surface) {
 
 void nsh_qt_clear(NshSurface *surface) {
     surface->clear();
+}
+
+void nsh_qt_set_focus(NshSurface *surface, std::uint32_t id) {
+    if (surface)
+        surface->setFocusFor(id);
+}
+
+std::uint32_t nsh_qt_focused(const NshSurface *surface) {
+    return surface ? surface->focusedId() : 0;
 }
 
 void nsh_qt_input_value(NshSurface *surface, std::uint32_t id, Bytes text, std::uint32_t count) {
