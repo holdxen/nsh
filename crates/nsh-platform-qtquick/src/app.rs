@@ -70,6 +70,7 @@ impl AppView {
             metrics: update_metrics,
             frame,
             pointer: crate::mount::pointer,
+            wheel: crate::scroll::wheel,
         };
         // SAFETY: The boxed context lives until the native surface is destroyed.
         let native = unsafe { bridge::nsh_qt_new(ROOT_ID, (&raw mut *session).cast(), callbacks) };
@@ -369,6 +370,11 @@ pub(crate) enum Work {
     RequestFrame,
     Task(MainThreadTask),
     Image(crate::image::Loaded),
+    Wheel {
+        id: nsh_core::NodeId,
+        dx: f32,
+        dy: f32,
+    },
 }
 
 impl Work {
@@ -387,6 +393,12 @@ impl Work {
                 let cx = session();
                 if let (Some(surface), Some(control)) = (cx.surface.get(), cx.control()) {
                     cx.mounter.borrow_mut().apply(surface, &control, &batch, cx);
+                }
+            }
+            Self::Wheel { id, dx, dy } => {
+                let cx = session();
+                if let Some(surface) = cx.surface.get() {
+                    cx.mounter.borrow_mut().wheel(surface, cx, id, dx, dy);
                 }
             }
             Self::Image(loaded) => {

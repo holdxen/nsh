@@ -6,6 +6,7 @@ mod app;
 mod bridge;
 mod image;
 mod mount;
+mod scroll;
 mod text;
 
 pub use app::{AppOptions, AppView, run_app};

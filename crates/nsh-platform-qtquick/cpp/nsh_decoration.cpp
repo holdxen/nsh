@@ -461,3 +461,37 @@ void NshItem::geometryChange(const QRectF &geometry, const QRectF &oldGeometry) 
     if (gradient)
         gradient->setSize(geometry.size());
 }
+
+QVector2D NshItem::parentOffset() const {
+    if (auto *parent = dynamic_cast<NshItem *>(parentItem()))
+        return parent->contentOffset;
+    return {};
+}
+
+void NshItem::setFrameOrigin(QPointF origin) {
+    frameOrigin = origin;
+    const auto offset = parentOffset();
+    setPosition(origin + QPointF(offset.x(), offset.y()));
+}
+
+void NshItem::setContentOffset(float dx, float dy) {
+    contentOffset = QVector2D(dx, dy);
+    for (auto *child : childItems()) {
+        if (auto *item = dynamic_cast<NshItem *>(child))
+            item->setPosition(item->frameOrigin + QPointF(dx, dy));
+    }
+}
+
+NshItem *NshItem::under(QPointF scene) {
+    if (!isVisible() || pointerMode == 1)
+        return nullptr;
+    const auto local = mapFromScene(scene);
+    for (auto *child : childItems()) {
+        if (auto *item = dynamic_cast<NshItem *>(child))
+            if (auto *hit = item->under(scene))
+                return hit;
+    }
+    if (boundingRect().contains(local) || boundingRect().marginsAdded(hitSlop).contains(local))
+        return this;
+    return nullptr;
+}

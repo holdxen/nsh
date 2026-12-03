@@ -58,6 +58,7 @@ pub(crate) enum MountKind {
     Overflow,
     Gradients,
     Image,
+    Scroll,
 }
 
 #[repr(C)]
@@ -186,6 +187,7 @@ pub(crate) struct SurfaceCallbacks {
     pub(crate) metrics: extern "C" fn(*mut c_void, SurfaceMetrics),
     pub(crate) frame: extern "C" fn(*mut c_void),
     pub(crate) pointer: extern "C" fn(*mut c_void, &PointerEvent) -> NodeId,
+    pub(crate) wheel: extern "C" fn(*mut c_void, Surface, NodeId, f32, f32),
 }
 
 #[repr(C)]

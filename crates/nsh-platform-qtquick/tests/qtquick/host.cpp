@@ -3,6 +3,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QWheelEvent>
 
 // Enable the QWindow overloads in Qt Test's headers in this Cargo build.
 #define QT_GUI_LIB
@@ -114,4 +115,18 @@ extern "C" bool nsh_qt_test_ink(QQuickWindow *window, int x, int y, int w, int h
     if (!matched)
         qWarning() << "Missing text ink in" << QRect(x, y, w, h) << "for" << Qt::hex << color;
     return matched;
+}
+
+// The NSH surface's item is its container's child: send the notch there,
+// as a window would once it found the item under the pointer.
+extern "C" void nsh_qt_test_wheel(QQuickItem *container, int x, int y, int angleX, int angleY) {
+    const auto children = container->childItems();
+    if (children.isEmpty())
+        return;
+    auto *surface = children.first();
+    const auto local = surface->mapFromScene(QPointF(x, y));
+    const auto global = QPointF(local.x() + x, local.y() + y);
+    QWheelEvent event(local, global, QPoint(), QPoint(angleX, angleY), Qt::NoButton,
+                      Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(surface, &event);
 }

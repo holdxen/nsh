@@ -4,6 +4,7 @@
 
 #include <QGuiApplication>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QQuickWindow>
 #include <QStyleHints>
 #include <QThread>
@@ -189,6 +190,47 @@ protected:
         }
     }
 
+    void wheelEvent(QWheelEvent *event) override {
+        // The deepest scroll view under the pointer takes the notch, as
+        // every backend routes it.
+        // The innermost view under the pointer, then the nearest view it
+        // scrolls in (its ancestors, since the pointer may be on a child).
+        NshItem *under = nullptr;
+        for (auto *child : childItems()) {
+            if (auto *item = dynamic_cast<NshItem *>(child))
+                if (auto *hit = item->under(mapToScene(event->position())))
+                    under = hit;
+        }
+        NshItem *target = under;
+        while (target && !target->scrolls)
+            target = dynamic_cast<NshItem *>(target->parentItem());
+        if (!target) {
+            for (auto *item = dynamic_cast<NshItem *>(parentItem()); item;
+                 item = dynamic_cast<NshItem *>(item->parentItem())) {
+                if (item->scrolls) {
+                    target = item;
+                    break;
+                }
+            }
+        }
+        if (!target) {
+            event->ignore();
+            return;
+        }
+        const auto pixels = event->pixelDelta();
+        const auto angle = event->angleDelta();
+        // Qt reports a notch as 120 units of an angle, `/ 2` its points
+        // on the desktops (the pixel delta where the system gives one).
+        const float dx = pixels.isNull() ? -angle.x() / 2.0f : -pixels.x();
+        const float dy = pixels.isNull() ? -angle.y() / 2.0f : -pixels.y();
+        if (dx == 0 && dy == 0) {
+            event->ignore();
+            return;
+        }
+        callbacks.wheel(context, this, target->id, dx, dy);
+        event->accept();
+    }
+
     void mouseUngrabEvent() override {
         if (pressed)
             finish(PointerPhase::Cancel, pressPosition);
@@ -219,6 +261,8 @@ private:
 
     void apply(const MountOp &op, const VisualStyle *styles, const Transform *transforms, Gradients gradients) {
         if (op.kind == MountKind::View || op.kind == MountKind::Text) {
+            // Images and scroll views are built like views; their kinds
+            // only set their behaviour.
             if (op.id == root || node(op.id))
                 return;
             if (op.id >= nodes.size())
@@ -259,7 +303,9 @@ private:
             nodes[op.id].reset();
             break;
         case MountKind::Frame:
-            item->setPosition({r.x, r.y});
+            // In a scroll view, the frames are where the batch places the
+            // child; the content's offset shifts it further.
+            item->setFrameOrigin(QPointF(r.x, r.y));
             item->setSize({r.width, r.height});
             break;
         case MountKind::Style: {
@@ -275,6 +321,10 @@ private:
             item->setGradients(op.before ? gradients.layers + op.style : nullptr, op.before, gradients.stops);
             break;
         case MountKind::Image:
+            break;
+        case MountKind::Scroll:
+            item->scrolls = true;
+            item->setContentOffset(r.x, r.y);
             break;
         case MountKind::Content:
             if (auto *text = dynamic_cast<NshTextItem *>(item))

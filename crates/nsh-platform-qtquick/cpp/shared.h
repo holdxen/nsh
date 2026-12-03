@@ -25,7 +25,7 @@ struct Rect {
 };
 
 enum class MountKind : std::uint8_t {
-    View, Text, Insert, Remove, Delete, Frame, Style, Content, Pointer, Overflow, Gradients, Image,
+    View, Text, Insert, Remove, Delete, Frame, Style, Content, Pointer, Overflow, Gradients, Image, Scroll,
 };
 
 struct Decoration {
@@ -95,6 +95,9 @@ struct SurfaceCallbacks {
     void (*metrics)(void *, SurfaceMetrics);
     void (*frame)(void *);
     std::uint32_t (*pointer)(void *, const PointerEvent &);
+    // A scroll view scrolls by (`dx`, `dy`) points, positive towards the
+    // start.
+    void (*wheel)(void *, NshSurface *, std::uint32_t id, float dx, float dy);
 };
 
 struct TextRun {

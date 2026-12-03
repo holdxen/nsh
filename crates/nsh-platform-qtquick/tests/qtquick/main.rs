@@ -303,6 +303,23 @@ fn Pictures() -> impl IntoElement {
         )
 }
 
+#[component]
+fn Scrolling() -> impl IntoElement {
+    view().flex_1().bg(rgb(0xffffff)).child(
+        scroll().w(px(120.0)).h(px(90.0)).bg(rgb(0xf0f4f8)).child(
+            view().h(px(300.0)).child(
+                view()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(120.0))
+                    .w(px(120.0))
+                    .h(px(60.0))
+                    .bg(rgb(0xc81f4a)),
+            ),
+        ),
+    )
+}
+
 unsafe extern "C" {
     fn nsh_qt_test_host(
         context: *mut c_void,
@@ -321,6 +338,35 @@ unsafe extern "C" {
         color: u32,
         tolerance: u32,
     ) -> bool;
+    fn nsh_qt_test_wheel(parent: NonNull<c_void>, x: i32, y: i32, angle_x: i32, angle_y: i32);
+}
+
+fn scrolls_its_content(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 200, 110);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<Scrolling>()))
+        .unwrap();
+    let pixel = |x, y, color| {
+        // SAFETY: The test runs on the GUI thread with a live window.
+        assert!(unsafe { nsh_qt_test_color(window, x, y, color) });
+    };
+    // The surface starts at (16, 12): the scroll view is 120×90 there, its
+    // 120×60 box 120 points down, out of sight at first.
+    pixel(50, 40, 0xf0f4f8);
+    // Two notches down (60 points each) bring the 300-point content's box
+    // at 120 to the viewport's top.
+    // SAFETY: The Qt test wheel event targets this test's live window.
+    unsafe { nsh_qt_test_wheel(parent, 70, 50, 0, -120) };
+    unsafe { nsh_qt_test_wheel(parent, 70, 50, 0, -120) };
+    pixel(70, 30, 0xc81f4a);
+    // Past the content's end the offset clamps: one more notch leaves the
+    // last 60 points showing, nothing moving beyond.
+    unsafe { nsh_qt_test_wheel(parent, 70, 50, 0, -120) };
+    pixel(70, 60, 0xc81f4a);
 }
 
 fn shows_pictures(window: NonNull<c_void>, parent: NonNull<c_void>) {
@@ -546,6 +592,7 @@ extern "C" fn test(
     let result = panic::catch_unwind(|| {
         embedded_apps_share_a_window(window, left, right);
         gradient_backgrounds(window, left);
+        scrolls_its_content(window, left);
         shows_pictures(window, left);
         draws_view_decorations(window, left);
         transform_paint_and_input(window, left);

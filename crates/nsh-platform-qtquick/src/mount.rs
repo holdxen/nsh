@@ -19,6 +19,7 @@ use crate::{
         Decoration, GradientLayer, GradientStop, Hit, MountKind as Kind, MountOp, PointerEvent,
         Rect, Surface, Transform, VisualStyle,
     },
+    scroll::{self, Host, ScrollView},
     text::Paint,
 };
 
@@ -31,6 +32,10 @@ struct Interaction {
     size: Size<Points>,
     gradients: Option<Arc<Effects>>,
     image: crate::image::ImageState,
+    /// Its scroll state, once it scrolls.
+    scroll: Option<std::rc::Rc<ScrollView>>,
+    /// Where its children go: (x, y) in its coordinates.
+    children: (f32, f32),
 }
 
 #[derive(Default)]
@@ -43,9 +48,27 @@ pub(crate) struct Mounter {
     interactions: Vec<Interaction>,
     press: Option<Press<NodeId>>,
     scale: f32,
+    /// The scroll views whose children moved: the surface places them.
+    moved: Vec<(NodeId, f32, f32)>,
 }
 
 impl Mounter {
+    /// Places a scroll view's children at its offset: the surface shifts
+    /// them by `(dx, dy)` from where their frames put them.
+    fn move_children(&mut self, id: NodeId) {
+        let Some(view) = self.interactions[id as usize].scroll.clone() else {
+            return;
+        };
+        let offset = view.offset.get();
+        let children = (-offset.x.0, -offset.y.0);
+        let item = &mut self.interactions[id as usize];
+        if item.children == children {
+            return;
+        }
+        item.children = children;
+        self.moved.push((id, children.0, children.1));
+    }
+
     fn interaction(&mut self, id: NodeId) -> &mut Interaction {
         let index = id as usize;
         if index >= self.interactions.len() {
@@ -189,6 +212,61 @@ impl Mounter {
                         }));
                     }
                     MountOp::new(Kind::Image, *id)
+                }
+                MountItem::ScrollConfig {
+                    id,
+                    horizontal,
+                    scrollbar_visible,
+                    mirrored,
+                    ..
+                } => {
+                    let view = self
+                        .interaction(*id)
+                        .scroll
+                        .clone()
+                        .unwrap_or_else(|| std::rc::Rc::new(ScrollView::default()));
+                    self.interaction(*id).scroll = Some(view.clone());
+                    let item = &self.interactions[*id as usize];
+                    let host = Host {
+                        id: *id,
+                        size: item.size,
+                        view: &view,
+                        events: item.events,
+                        session,
+                    };
+                    scroll::config(&host, *horizontal, *scrollbar_visible, *mirrored);
+                    self.move_children(*id);
+                    MountOp::new(Kind::Scroll, *id)
+                }
+                MountItem::ScrollContent { id, size } => {
+                    if let Some(view) = self.interaction(*id).scroll.clone() {
+                        let item = &self.interactions[*id as usize];
+                        let host = Host {
+                            id: *id,
+                            size: item.size,
+                            view: &view,
+                            events: item.events,
+                            session,
+                        };
+                        scroll::content(&host, *size);
+                        self.move_children(*id);
+                    }
+                    MountOp::new(Kind::Scroll, *id)
+                }
+                MountItem::ScrollBy { id, dx, dy } => {
+                    if let Some(view) = self.interaction(*id).scroll.clone() {
+                        let item = &self.interactions[*id as usize];
+                        let host = Host {
+                            id: *id,
+                            size: item.size,
+                            view: &view,
+                            events: item.events,
+                            session,
+                        };
+                        scroll::by(&host, dx.0, dy.0);
+                        self.move_children(*id);
+                    }
+                    MountOp::new(Kind::Scroll, *id)
                 }
                 MountItem::Text {
                     id,
@@ -417,6 +495,51 @@ pub(crate) extern "C" fn pointer(context: *mut c_void, event: &PointerEvent) -> 
 }
 
 impl Mounter {
+    /// A wheel notch on a scroll view: the core moves its offset, and the
+    /// content follows. Returns the offset to report, when it moved.
+    pub(crate) fn wheel(
+        &mut self,
+        surface: Surface,
+        session: &crate::app::Session,
+        id: NodeId,
+        dx: f32,
+        dy: f32,
+    ) -> bool {
+        let Some(view) = self
+            .interactions
+            .get(id as usize)
+            .and_then(|item| item.scroll.clone())
+        else {
+            return false;
+        };
+        let item = &self.interactions[id as usize];
+        let host = Host {
+            id,
+            size: item.size,
+            view: &view,
+            events: item.events,
+            session,
+        };
+        crate::scroll::notch(&host, nsh_core::geometry::point(px(dx), px(dy)));
+        let offset = view.offset.get();
+        let item = &mut self.interactions[id as usize];
+        let children = (-offset.x.0, -offset.y.0);
+        if item.children == children {
+            return false;
+        }
+        item.children = children;
+        let op = MountOp {
+            rect: Rect {
+                x: children.0,
+                y: children.1,
+                width: 0.0,
+                height: 0.0,
+            },
+            ..MountOp::new(Kind::Scroll, id)
+        };
+        surface.apply(&[op], &[], &[], &[], &[])
+    }
+
     /// A load of a view's image finished: show the picture where the fit
     /// puts it, and report the load.
     pub(crate) fn image(
