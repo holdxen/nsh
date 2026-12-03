@@ -12,6 +12,12 @@ repository.workspace = true
 [lints]
 workspace = true
 
+# The command line finds the host on `PATH` as `nsh-platform-qtquick`, the
+# external target `qtquick` (`docs/dev/platforms.md`): the one name it has.
+[[bin]]
+name = "nsh-platform-qtquick"
+path = "src/main.rs"
+
 [dependencies]
 log.workspace = true
 nsh-base.workspace = true

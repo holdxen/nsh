@@ -8,6 +8,27 @@ cargo run -p nsh-platform-qtquick --features qt --example counter
 
 Click either button to change the count. Resize the window to see NSH lay out the card and wrap the last label.
 
+## A TSX app through the command line
+
+The development host (`nsh-qtquick-host`) builds the program `nsh-platform-qtquick`, which the command line finds on `PATH` as the external target `qtquick` (`docs/dev/platforms.md`). Put `target/debug` on `PATH` and run:
+
+```sh
+nsh run examples/counter --target qtquick
+```
+
+It builds the app with `$NSH build` (the `nsh` that started it) into `.nsh/qtquick`, then loads that bundle into a Qt Quick window. `--trace` logs each commit.
+
+### The hosts
+
+Two crates run bundles the way the other platforms' hosts do:
+
+- `crates/nsh-qtquick-host` is the development host. It builds one program, `nsh-platform-qtquick`, the name the command line finds on `PATH`; `nsh-platform-qtquick run <app>` (the external target's command line) builds with `nsh build` and runs it, and `--bundle <path>` runs a built bundle, with `--trace` and `--window-size WxH`.
+- `crates/nsh-qtquick-app` is the release runner: it reads `bundle.nshc` (or `bundle.js`) and `assets/` beside its own executable, which `nsh package` writes there. Its features are `js` (a TSX app; off, it links no QuickJS) and `svg`.
+
+Both call `set_ui_sets(vec![nsh_base::registry()])` first, so an app's `nsh/base` imports resolve.
+
+A TSX app renders today; its content is laid out at the app's own `<Window>` size rather than filling the host's window until the backend implements `WindowBackend` and reports each window's root size with `set_root_size`. Dev-server hot updates (`nsh dev`) and `nsh test --target` are also still to come.
+
 ## Embedding
 
 A Rust integration creates an `AppView` on the host's Qt GUI thread after `QGuiApplication` exists. The host passes a borrowed `QQuickItem *` through its FFI to `AppView::set_parent_item`, then calls `load(EngineConfig::new(root))` with a single-surface Rust root. In a QML layout, use an `Item` as the container. Its width and height drive the NSH viewport. `AppView` owns the child item and the app's engine. Keep it on the GUI thread and drop it before destroying `QGuiApplication`.

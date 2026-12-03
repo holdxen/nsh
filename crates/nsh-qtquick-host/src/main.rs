@@ -22,24 +22,30 @@ pub fn main() -> ExitCode {
 }
 
 fn run() -> io::Result<()> {
+    // The external target's command line is `run <app> [flags]`
+    // (`docs/dev/platforms.md`): a leading `dev` or `run` names the command,
+    // the app that follows is built.
     // Runs any app's JS: every part of `nsh/base` it may import.
     set_ui_sets(vec![nsh_base::registry()]);
 
+    // The external target's command line is `run <app> [flags]`
+    // (`docs/dev/platforms.md`); `nsh-qtquick-host --app <dir>` and
+    // `--bundle <path>` run one too.
+    let mut args = env::args().skip(1);
+    let mut app = None;
+    let mut bundle = None;
     let mut source: Option<AppSource> = None;
     let mut options = AppOptions::default();
     let mut trace = false;
-    let mut args = env::args().skip(1);
+    if let Some(command) = args.next()
+        && matches!(command.as_str(), "run" | "dev")
+    {
+        app = args.next();
+    }
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--bundle" => {
-                let path = PathBuf::from(args.next().unwrap_or_default());
-                // SAFETY: the developer names the file this host runs.
-                let bundle = unsafe { Bundle::read_trusted(&path)? };
-                options.asset_base = Some(nsh_core::image::loader::AssetBase::Directory(
-                    path.parent().unwrap_or(Path::new(".")).join("assets"),
-                ));
-                source = Some(AppSource::Bundle(Box::new(bundle)));
-            }
+            "--app" => app = args.next(),
+            "--bundle" => bundle = args.next(),
             "--trace" => trace = true,
             "--window-size" => {
                 if let Some((w, h)) = args.next().as_deref().and_then(|s| s.split_once('x')) {
@@ -47,15 +53,25 @@ fn run() -> io::Result<()> {
                 }
             }
             "--name" => options.title = args.next().unwrap_or_default(),
-            "--app" => {
-                let entry = PathBuf::from(args.next().unwrap_or_default());
-                source = Some(AppSource::Bundle(Box::new(build(&entry)?)));
-                options.asset_base = Some(nsh_core::image::loader::AssetBase::Directory(
-                    build_dir().join("assets"),
-                ));
-            }
-            other => log::warn!("unknown argument {other}"),
+            other if other.starts_with('-') => log::warn!("unknown argument {other}"),
+            other => app = Some(other.to_owned()),
         }
+    }
+    // A bundle this host reads, or the app directory `nsh build` builds.
+    if let Some(path) = bundle {
+        let path = PathBuf::from(path);
+        // SAFETY: the developer names the file this host runs.
+        let read = unsafe { Bundle::read_trusted(&path)? };
+        options.asset_base = Some(nsh_core::image::loader::AssetBase::Directory(
+            path.parent().unwrap_or(Path::new(".")).join("assets"),
+        ));
+        source = Some(AppSource::Bundle(Box::new(read)));
+    } else if let Some(app) = app {
+        let entry = PathBuf::from(app);
+        source = Some(AppSource::Bundle(Box::new(build(&entry)?)));
+        options.asset_base = Some(nsh_core::image::loader::AssetBase::Directory(
+            build_dir().join("assets"),
+        ));
     }
     let source = source.ok_or_else(|| {
         io::Error::new(

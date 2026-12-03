@@ -29,11 +29,6 @@ cxx-qt-build = { workspace = true, optional = true }
 name = "counter"
 required-features = ["qt"]
 
-[[bin]]
-name = "nsh-platform-qtquick"
-path = "src/bin/qtquick.rs"
-required-features = ["qt"]
-
 [[test]]
 name = "qtquick"
 path = "tests/qtquick/main.rs"
