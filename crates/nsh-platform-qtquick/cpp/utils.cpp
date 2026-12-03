@@ -668,6 +668,10 @@ void nsh_qt_window_set_bounds(NshWindow *window, Rect frame) {
     window->window->setGeometry(int(frame.x), int(frame.y), int(frame.width), int(frame.height));
 }
 
+void nsh_qt_window_resize(NshWindow *window, int width, int height) {
+    window->window->resize(width, height);
+}
+
 void nsh_qt_window_set_content_size(NshWindow *window, float width, float height) {
     auto *qwindow = window->window.get();
     const auto extra = qwindow->size() - qwindow->contentItem()->size().toSize();

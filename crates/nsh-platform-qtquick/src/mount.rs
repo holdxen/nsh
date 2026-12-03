@@ -359,6 +359,10 @@ impl Mounter {
                     item.tracks_focus = *states != 0;
                     continue;
                 }
+                MountItem::Appearance { appearance } => {
+                    session.set_appearance(control, *appearance);
+                    continue;
+                }
                 MountItem::Command { id, command } => {
                     self.command(surface, control, session, *id, command);
                     continue;

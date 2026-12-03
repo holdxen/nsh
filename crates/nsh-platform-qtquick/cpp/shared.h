@@ -159,6 +159,7 @@ void nsh_qt_window_set_mode(NshWindow *, std::uint8_t mode);
 void nsh_qt_window_close(NshWindow *);
 void nsh_qt_window_set_close_policy(NshWindow *, bool closable, bool close_on_press);
 void nsh_qt_window_set_bounds(NshWindow *, Rect frame);
+void nsh_qt_window_resize(NshWindow *, int width, int height);
 void nsh_qt_window_set_content_size(NshWindow *, float width, float height);
 void nsh_qt_window_set_resizable(NshWindow *, bool resizable);
 void nsh_qt_window_set_transient(NshWindow *, NshWindow *parent, bool modal);

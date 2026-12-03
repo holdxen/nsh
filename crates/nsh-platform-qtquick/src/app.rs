@@ -18,7 +18,7 @@ use nsh_core::{
     geometry::{Size, px},
     image::loader::{AssetBase, Context},
     main_thread::MainThreadTask,
-    platform::{ColorScheme, Environment, Idiom, Os},
+    platform::{Appearance, ColorScheme, Environment, Idiom, Os},
 };
 #[cfg(feature = "dev")]
 use nsh_dev::DevEvent;
@@ -274,6 +274,10 @@ pub(crate) struct Session {
     pub(crate) windows: RefCell<crate::window::Windows>,
     surface: Cell<Option<Surface>>,
     environment: Cell<Environment>,
+    /// The app's forced appearance, from `MountItem::Appearance`.
+    appearance: Cell<Appearance>,
+    /// What Qt last reported about the system's appearance.
+    system_dark: Cell<bool>,
     scale: Arc<AtomicU32>,
     asset_base: Option<AssetBase>,
     access: nsh_core::access::Access,
@@ -293,6 +297,8 @@ impl Default for Session {
             windows: RefCell::default(),
             surface: Cell::default(),
             environment: Cell::default(),
+            appearance: Cell::default(),
+            system_dark: Cell::default(),
             scale: Arc::default(),
             asset_base: None,
             access: nsh_core::access::Access::all(),
@@ -330,6 +336,8 @@ impl Session {
         env.scheme_links = Some(false);
         env.clipboard_images = Some(false);
         metrics.apply(env);
+        self.system_dark.set(metrics.dark);
+        env.color_scheme = self.appearance.get().resolve(env.color_scheme);
         self.environment.set(*env);
         self.scale
             .store(env.pixel_ratio.to_bits(), Ordering::Relaxed);
@@ -392,6 +400,40 @@ impl Session {
         }
     }
 
+    /// The app forced an appearance: every surface follows it, as the GTK
+    /// backend's CSS classes do for its windows.
+    pub(crate) fn set_appearance(&self, control: &EngineControl, appearance: Appearance) {
+        if self.appearance.replace(appearance) == appearance {
+            return;
+        }
+        self.apply_appearance(control);
+    }
+
+    fn apply_appearance(&self, control: &EngineControl) {
+        let mut env = self.environment.get();
+        let system = if self.system_dark.get() {
+            ColorScheme::Dark
+        } else {
+            ColorScheme::Light
+        };
+        env.color_scheme = self.appearance.get().resolve(system);
+        self.environment.set(env);
+        control.set_environment(env);
+        control.frame();
+    }
+
+    /// A test's `set_dark` step changes the system appearance the app sees.
+    #[cfg(feature = "dev")]
+    pub(crate) fn set_dark(&self, dark: bool) -> Result<(), String> {
+        let Some(control) = self.control() else {
+            return Err("the app's engine is not running".into());
+        };
+        if self.system_dark.replace(dark) != dark {
+            self.apply_appearance(&control);
+        }
+        Ok(())
+    }
+
     /// A sender for a load's result that reaches this surface's GUI
     /// thread from any loader thread.
     pub(crate) fn poster(&self) -> impl Fn(crate::image::Loaded) + Send + Copy + 'static {
@@ -416,19 +458,13 @@ impl Session {
     }
 
     #[cfg(feature = "dev")]
-    pub(crate) fn set_dark(&self, dark: bool) -> Result<(), String> {
-        let Some(control) = self.control() else {
-            return Err("the app's engine is not running".into());
-        };
-        let mut env = self.environment.get();
-        env.color_scheme = if dark {
-            nsh_core::platform::ColorScheme::Dark
-        } else {
-            nsh_core::platform::ColorScheme::Light
-        };
-        self.environment.set(env);
-        control.set_environment(env);
-        Ok(())
+    pub(crate) fn resize_window(
+        &self,
+        root: nsh_core::NodeId,
+        width: nsh_core::geometry::Points,
+        height: nsh_core::geometry::Points,
+    ) -> Result<(), String> {
+        self.with_windows(|windows| windows.resize(root, width, height))
     }
 
     #[cfg(feature = "dev")]
@@ -480,7 +516,13 @@ extern "C" fn update_metrics(context: *mut c_void, metrics: SurfaceMetrics) {
     if let Some(control) = cx.control() {
         let mut env = cx.environment.get();
         let previous = env;
+        cx.system_dark.set(metrics.dark);
         metrics.apply(&mut env);
+        env.color_scheme = cx.appearance.get().resolve(if metrics.dark {
+            ColorScheme::Dark
+        } else {
+            ColorScheme::Light
+        });
         if env != previous {
             cx.environment.set(env);
             cx.scale.store(env.pixel_ratio.to_bits(), Ordering::Relaxed);

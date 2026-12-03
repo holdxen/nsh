@@ -192,7 +192,8 @@ impl Native for QtNative {
     }
 
     fn back(&self) -> Result<(), String> {
-        Err("Qt Quick has no back gesture".into())
+        self.key_text("Escape", 1)?;
+        self.key_text("Escape", 2)
     }
 
     fn answer_dialog(&self, button: Option<&str>) -> Result<(), String> {
@@ -238,8 +239,8 @@ impl Native for QtNative {
     }
 
     fn resize(&self, width: Points, height: Points) -> Result<(), String> {
-        let _ = (width, height);
-        Err("Qt Quick's window size is set by the host".into())
+        let root = self.window.load(Ordering::Relaxed) as NodeId;
+        self.on_main(move |session| session.resize_window(root, width, height))?
     }
 
     fn set_dark(&self, dark: bool) -> Result<(), String> {

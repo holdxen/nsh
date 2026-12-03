@@ -458,6 +458,7 @@ unsafe extern "C" {
         close_on_press: bool,
     );
     pub(crate) fn nsh_qt_window_set_bounds(window: Window, frame: Rect);
+    pub(crate) fn nsh_qt_window_resize(window: Window, width: i32, height: i32);
     pub(crate) fn nsh_qt_window_set_content_size(window: Window, width: f32, height: f32);
     pub(crate) fn nsh_qt_window_set_resizable(window: Window, resizable: bool);
     pub(crate) fn nsh_qt_window_set_transient(window: Window, parent: Option<Window>, modal: bool);

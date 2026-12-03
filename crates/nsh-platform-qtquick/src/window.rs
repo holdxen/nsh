@@ -48,6 +48,24 @@ impl Windows {
             .and_then(|ptr| Surface::from_raw(ptr.as_ptr().cast()))
     }
 
+    /// Resizes the window whose root is `root` to `width` x `height`.
+    #[cfg(feature = "dev")]
+    pub(crate) fn resize(
+        &mut self,
+        root: NodeId,
+        width: Points,
+        height: Points,
+    ) -> Result<(), String> {
+        let Some(host) = self.hosts.get_mut(&root) else {
+            return Err(format!("window {root} is not open"));
+        };
+        // SAFETY: GUI thread, window live until its root is deleted.
+        unsafe {
+            bridge::nsh_qt_window_resize(host.raw, width.0.round() as i32, height.0.round() as i32)
+        };
+        Ok(())
+    }
+
     /// The state of the window whose root is `root`, if it is open.
     #[cfg(feature = "dev")]
     pub(crate) fn state_of(&self, root: NodeId) -> Option<nsh_core::desktop::WindowState> {
