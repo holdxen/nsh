@@ -1,0 +1,29 @@
+[package]
+name = "nsh-platform-qtquick"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+readme.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["qt"]
+# Qt and QML interop (cxx-qt). Off, the crate builds with no Qt installed.
+qt = ["dep:cxx-qt"]
+
+[dependencies]
+cxx-qt = { workspace = true, optional = true }
+cxx.workspace = true
+cxx-qt-lib = { workspace = true, features = ["qt_gui", "qt_qml", "serde"] }
+nsh-core.workspace = true
+nsh-engine.workspace = true
+nsh-base.workspace = true
+
+[build-dependencies]
+cxx-qt-build.workspace = true
+
+[lints]
+workspace = true
