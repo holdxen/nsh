@@ -5,6 +5,7 @@ use std::{
     ffi::c_void,
     io,
     marker::PhantomData,
+    path::PathBuf,
     ptr::NonNull,
     rc::Rc,
     sync::{
@@ -523,6 +524,22 @@ impl SurfaceMetrics {
     }
 }
 
+pub(crate) extern "C" fn pick_done(context: *mut c_void, bytes: crate::bridge::Bytes) {
+    // SAFETY: The context is the boxed sender posted by `QtPicker::pick`.
+    let sender = unsafe { Box::from_raw(context.cast::<std::sync::mpsc::Sender<Vec<PathBuf>>>()) };
+    let paths = if bytes.is_null() {
+        Vec::new()
+    } else {
+        // SAFETY: Qt handed us an owned buffer for this call.
+        unsafe { bytes.into_owned() }
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .map(|path| PathBuf::from(String::from_utf8_lossy(path).into_owned()))
+            .collect()
+    };
+    let _ = sender.send(paths);
+}
+
 pub(crate) extern "C" fn menu_selected(context: *mut c_void, id: NodeId) {
     // SAFETY: Qt calls on the GUI thread with a live session.
     let cx = unsafe { &*context.cast::<Session>() };
@@ -595,6 +612,13 @@ impl nsh_core::clipboard::ClipboardBackend for QtClipboard {
     }
 }
 
+/// A posted pick request's reply channel, owned by the Qt callback.
+struct PickContext(usize);
+
+// SAFETY: The pointer is only dereferenced on the Qt GUI thread by
+// `pick_done`, after the channel was moved to that thread.
+unsafe impl Send for PickContext {}
+
 /// The native file dialog through NSH's picker API. Calls happen on the
 /// engine thread but the dialog runs on Qt's GUI thread.
 struct QtPicker {
@@ -607,22 +631,14 @@ unsafe impl Sync for QtPicker {}
 
 impl QtPicker {
     fn pick(&self, images: bool, multiple: bool, limit: u32) -> Vec<nsh_core::picker::PickedFile> {
-        use std::{path::PathBuf, sync::mpsc};
-        let (sender, receiver) = mpsc::sync_channel(1);
+        use std::sync::mpsc;
+        let (sender, receiver): (mpsc::Sender<Vec<PathBuf>>, _) = mpsc::channel();
+        let context = PickContext(Box::into_raw(Box::new(sender)) as usize);
         self.surface.post(Work::Gui(Box::new(move || {
-            // SAFETY: Qt calls this on the GUI thread with a live app.
-            let bytes = unsafe { bridge::nsh_qt_pick_files(images, multiple) };
-            let paths = if bytes.is_null() {
-                Vec::new()
-            } else {
-                // SAFETY: Qt returned an owned buffer for this call.
-                unsafe { bytes.into_owned() }
-                    .split(|byte| *byte == 0)
-                    .filter(|path| !path.is_empty())
-                    .map(|path| PathBuf::from(String::from_utf8_lossy(path).into_owned()))
-                    .collect()
+            // SAFETY: Qt calls back with this pointer on the GUI thread.
+            unsafe {
+                bridge::nsh_qt_pick_files(context.0 as *mut c_void, images, multiple, pick_done)
             };
-            let _ = sender.send(paths);
         })));
         let paths = receiver.recv().unwrap_or_default();
         use nsh_core::picker::PickedFile;

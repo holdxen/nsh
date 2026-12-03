@@ -511,7 +511,12 @@ unsafe extern "C" {
     pub(crate) fn nsh_qt_drop_bytes(data: *const u8);
     pub(crate) fn nsh_qt_clipboard_text() -> Bytes;
     pub(crate) fn nsh_qt_clipboard_set_text(text: Bytes);
-    pub(crate) fn nsh_qt_pick_files(images: bool, multiple: bool) -> Bytes;
+    pub(crate) fn nsh_qt_pick_files(
+        context: *mut c_void,
+        images: bool,
+        multiple: bool,
+        picked: extern "C" fn(*mut c_void, Bytes),
+    );
     pub(crate) fn nsh_qt_popup_menu(
         surface: Surface,
         items: *const MenuItemWire,

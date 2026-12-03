@@ -207,7 +207,8 @@ void nsh_qt_drop_bytes(const std::uint8_t *data);
 Bytes nsh_qt_clipboard_text();
 void nsh_qt_clipboard_set_text(Bytes text);
 // Paths chosen in a native file dialog, separated by NUL bytes.
-Bytes nsh_qt_pick_files(bool images, bool multiple);
+void nsh_qt_pick_files(void *context, bool images, bool multiple,
+                       void (*picked)(void *, Bytes));
 void nsh_qt_popup_menu(NshSurface *surface, const MenuItemWire *items, std::size_t count,
                        float x, float y, void (*selected)(void *, std::uint32_t));
 

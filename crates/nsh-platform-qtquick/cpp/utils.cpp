@@ -12,10 +12,11 @@
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QMimeData>
-#include <QFileDialog>
-#include <QMenu>
-#include <QAction>
-#include <QApplication>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QUrl>
+#include "qml_bridge.h"
 #include <QFontMetricsF>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -892,7 +893,7 @@ int nsh_qt_run(Bytes title, int width, int height, bool show, void *context,
     int argc = 1;
     char name[] = "nsh";
     char *argv[] = {name, nullptr};
-    QApplication app(argc, argv);
+    QGuiApplication app(argc, argv);
     QQuickWindow window;
     window.setTitle(QString::fromUtf8(reinterpret_cast<const char *>(title.data), title.len));
     window.resize(width, height);
@@ -1104,24 +1105,54 @@ Bytes nsh_qt_clipboard_text() {
     return {copy, std::size_t(text.size())};
 }
 
-Bytes nsh_qt_pick_files(bool images, bool multiple) {
-    const QString filter = images
-        ? QStringLiteral("Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp);;All files (*)")
-        : QStringLiteral("All files (*)");
-    QFileDialog dialog(nullptr, images ? QStringLiteral("Open images")
-                                       : QStringLiteral("Open files"));
-    dialog.setFileMode(multiple ? QFileDialog::ExistingFiles : QFileDialog::ExistingFile);
-    dialog.setNameFilter(filter);
-    if (!dialog.exec())
-        return {nullptr, 0};
-    QByteArray joined;
-    for (const auto &path : dialog.selectedFiles()) {
-        joined.append(path.toUtf8());
-        joined.append('\0');
-    }
-    auto *copy = new std::uint8_t[std::size_t(joined.size())];
-    std::memcpy(copy, joined.constData(), std::size_t(joined.size()));
-    return {copy, std::size_t(joined.size())};
+void nsh_qt_pick_files(void *context, bool images, bool multiple,
+                       void (*picked)(void *, Bytes)) {
+    if (!picked)
+        return;
+    auto *engine = new QQmlEngine();
+    auto *bridge = new NshQmlBridge(
+        nullptr,
+        [context, picked](const QStringList &paths) {
+            QByteArray joined;
+            for (const auto &path : paths) {
+                joined.append(path.toUtf8());
+                joined.append('\0');
+            }
+            auto *copy = new std::uint8_t[std::size_t(joined.size())];
+            std::memcpy(copy, joined.constData(), std::size_t(joined.size()));
+            picked(context, {copy, std::size_t(joined.size())});
+        },
+        engine);
+    bridge->setEngine(engine);
+    engine->rootContext()->setContextProperty(QStringLiteral("nshBridge"), bridge);
+    engine->rootContext()->setContextProperty(QStringLiteral("nshMultiple"), multiple);
+    engine->rootContext()->setContextProperty(
+        QStringLiteral("nshFilters"),
+        images ? QStringList({QStringLiteral("Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp)"),
+                              QStringLiteral("All files (*)")})
+               : QStringList({QStringLiteral("All files (*)")}));
+
+    QQmlComponent component(engine);
+    component.setData(R"(
+        import QtQuick 6.0
+        import QtQuick.Dialogs 6.0
+        Item {
+            FileDialog {
+                id: dialog
+                title: nshMultiple ? "Open files" : "Open file"
+                fileMode: nshMultiple ? FileDialog.OpenFiles : FileDialog.OpenFile
+                nameFilters: nshFilters
+                onAccepted: {
+                    nshBridge.filesPicked(dialog.files.map(function(file) { return file.toString(); }));
+                    nshBridge.finished();
+                }
+                onRejected: nshBridge.finished()
+                Component.onCompleted: open()
+            }
+        }
+    )", QUrl());
+    if (!component.create())
+        qWarning() << component.errorString();
 }
 
 void nsh_qt_clipboard_set_text(Bytes text) {
@@ -1135,44 +1166,70 @@ void nsh_qt_clipboard_set_text(Bytes text) {
     clipboard->setText(QString::fromUtf8(reinterpret_cast<const char *>(text.data), int(text.len)));
 }
 
+namespace {
+QString qmlText(const Bytes &bytes) {
+    QString text = QString::fromUtf8(reinterpret_cast<const char *>(bytes.data), int(bytes.len));
+    text.replace(u8'\\', QStringLiteral("\\\\"));
+    text.replace(u8'"', QStringLiteral("\\\""));
+    text.replace(u8'\n', QStringLiteral("\\n"));
+    return text;
+}
+} // namespace
+
 void nsh_qt_popup_menu(NshSurface *surface, const MenuItemWire *items, std::size_t count,
                        float x, float y, void (*selected)(void *, std::uint32_t)) {
-    if (!surface || !surface->window() || count == 0 || !qobject_cast<QApplication *>(qApp))
+    if (!surface || !surface->window() || count == 0 || !selected)
         return;
     const auto context = surface->context;
-    QMenu menu;
-    const auto build = [&](auto &&self, QMenu *parent, std::int32_t owner) -> void {
+    auto *engine = new QQmlEngine();
+    auto *bridge = new NshQmlBridge(
+        [context, selected](std::uint32_t id) { selected(context, id); }, nullptr, engine);
+    bridge->setEngine(engine);
+    engine->rootContext()->setContextProperty(QStringLiteral("nshBridge"), bridge);
+    engine->rootContext()->setContextProperty(QStringLiteral("nshWindow"),
+                                              surface->window()->contentItem());
+
+    QString qml = QStringLiteral(
+        "import QtQuick 6.0\nimport QtQuick.Controls 6.0\n"
+        "Menu { id: menu\n");
+    const auto emitItems = [&](auto &&self, std::int32_t owner) -> void {
         for (std::size_t i = 0; i < count; ++i) {
             const auto &item = items[i];
             if (item.parent != owner)
                 continue;
-            const QString label = QString::fromUtf8(
-                reinterpret_cast<const char *>(item.label.data), int(item.label.len));
             if (item.kind == 0) {
-                parent->addSeparator();
+                qml += QStringLiteral("MenuSeparator {}\n");
                 continue;
             }
+            const QString label = qmlText(item.label);
             if (item.kind == 2) {
-                auto *sub = parent->addMenu(label);
-                sub->setEnabled(item.flags & 1);
-                self(self, sub, std::int32_t(i));
+                qml += QStringLiteral("Menu { id: %1; title: \"%2\"; enabled: %3\n")
+                           .arg(QStringLiteral("item%1").arg(i), label, item.flags & 1 ? QStringLiteral("true")
+                                                            : QStringLiteral("false"));
+                self(self, std::int32_t(i));
+                qml += QStringLiteral("}\n");
                 continue;
             }
-            auto *action = parent->addAction(label);
-            action->setEnabled(item.flags & 1);
-            if (item.flags & 2) {
-                action->setCheckable(true);
-                action->setChecked(true);
-            }
-            QObject::connect(action, &QAction::triggered, [context, selected, action] {
-                if (selected)
-                    selected(context, action->data().toUInt());
-            });
-            action->setData(item.id);
+            qml += QStringLiteral(
+                       "MenuItem { text: \"%1\"; enabled: %2; checkable: %3; checked: %4; "
+                       "onTriggered: { nshBridge.picked(%5); menu.close() } }\n")
+                       .arg(label)
+                       .arg(item.flags & 1 ? QStringLiteral("true") : QStringLiteral("false"))
+                       .arg(item.flags & 2 ? QStringLiteral("true") : QStringLiteral("false"))
+                       .arg(item.flags & 2 ? QStringLiteral("true") : QStringLiteral("false"))
+                       .arg(item.id);
         }
     };
-    build(build, &menu, -1);
-    menu.exec(surface->window()->mapToGlobal(QPointF(x, y).toPoint()));
+    emitItems(emitItems, -1);
+    qml += QStringLiteral("onClosed: nshBridge.finished()\n"
+                          "Component.onCompleted: menu.popup(nshWindow, %1, %2)\n}\n")
+               .arg(QString::number(x))
+               .arg(QString::number(y));
+
+    QQmlComponent component(engine);
+    component.setData(qml.toUtf8(), QUrl());
+    if (!component.create())
+        qWarning() << component.errorString();
 }
 
 void nsh_qt_window_attention(NshWindow *window, bool critical) {

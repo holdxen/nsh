@@ -9,6 +9,8 @@ fn main() {
             "cpp/utils.h",
             "cpp/shared.h",
             "cpp/nsh_text_item.h",
+            "cpp/qml_bridge.h",
+            "cpp/qml_bridge.cpp",
             "cpp/utils.cpp",
             "cpp/nsh_text_item.cpp",
             "cpp/nsh_decoration.cpp",
@@ -21,8 +23,10 @@ fn main() {
         let builder = CxxQtBuilder::new()
             .qt_module("Gui")
             .qt_module("Quick")
-            .qt_module("Widgets")
+            .qt_module("Qml")
             .cpp_files([
+                "cpp/qml_bridge.h",
+                "cpp/qml_bridge.cpp",
                 "cpp/utils.cpp",
                 "cpp/nsh_text_item.cpp",
                 "cpp/nsh_decoration.cpp",
