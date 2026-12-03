@@ -342,6 +342,38 @@ impl Mounter {
             return;
         }
         match &**desktop {
+            DesktopCommand::SetTray(tray) => {
+                let mut data = MenuData {
+                    wires: Vec::new(),
+                    labels: Vec::new(),
+                };
+                let (icon, tooltip, click) = tray.as_ref().map_or_else(
+                    || (String::new(), String::new(), 0),
+                    |tray| {
+                        flatten_menu(&tray.menu, -1, &mut data.wires, &mut data.labels);
+                        (
+                            tray.icon
+                                .as_ref()
+                                .map_or(String::new(), |icon| icon.uri.to_string()),
+                            tray.tooltip.clone(),
+                            tray.click,
+                        )
+                    },
+                );
+                let context = TrayContext(session as *const Session as usize);
+                surface.post(Work::Gui(Box::new(move || unsafe {
+                    bridge::nsh_qt_set_tray(
+                        surface,
+                        context.0 as *mut c_void,
+                        icon.as_str().into(),
+                        tooltip.as_str().into(),
+                        click,
+                        data.wires.as_ptr(),
+                        data.wires.len(),
+                        crate::app::tray_clicked,
+                    )
+                })));
+            }
             DesktopCommand::OpenWindow(open) => {
                 if !self.windows.contains(&id) {
                     self.windows.push(id);
@@ -883,6 +915,12 @@ impl Mounter {
 
 /// Menu wires borrow their labels; moving both together keeps the borrows
 /// valid, and the GUI thread only reads them during the menu call.
+/// The session pointer posted to Qt's tray callback.
+struct TrayContext(usize);
+
+// SAFETY: The pointer is only dereferenced on the Qt GUI thread.
+unsafe impl Send for TrayContext {}
+
 struct MenuData {
     wires: Vec<bridge::MenuItemWire>,
     labels: Vec<String>,

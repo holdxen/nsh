@@ -13,8 +13,9 @@ class NshQmlBridge : public QObject {
 public:
     using Picked = std::function<void(std::uint32_t)>;
     using Files = std::function<void(const QStringList &)>;
+    using Tray = std::function<void()>;
 
-    NshQmlBridge(Picked picked, Files files, QObject *parent = nullptr);
+    NshQmlBridge(Picked picked, Files files, Tray tray, QObject *parent = nullptr);
 
     /// The engine owns the transient QML component; `finished` releases it.
     void setEngine(QObject *engine);
@@ -22,10 +23,12 @@ public:
 public slots:
     void picked(int id);
     void filesPicked(const QStringList &paths);
+    void trayActivated(int reason);
     void finished();
 
 private:
     Picked onPicked;
     Files onFiles;
+    Tray onTray;
     QObject *engine = nullptr;
 };

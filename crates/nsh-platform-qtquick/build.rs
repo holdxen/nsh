@@ -24,6 +24,7 @@ fn main() {
             .qt_module("Gui")
             .qt_module("Quick")
             .qt_module("Qml")
+            .qt_module("Widgets")
             .cpp_files([
                 "cpp/qml_bridge.h",
                 "cpp/qml_bridge.cpp",
@@ -36,6 +37,7 @@ fn main() {
         #[cfg(feature = "qt-test")]
         let builder = builder
             .qt_module("Qml")
+            .qt_module("Widgets")
             .qt_module("Test")
             .cpp_file("tests/qtquick/host.cpp");
         builder.build();

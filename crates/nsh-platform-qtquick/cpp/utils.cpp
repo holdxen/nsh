@@ -15,6 +15,8 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QApplication>
+#include <QPointer>
 #include <QUrl>
 #include "qml_bridge.h"
 #include <QFontMetricsF>
@@ -414,6 +416,12 @@ private:
 
 public:
     NshItem *nodeFor(std::uint32_t id) { return node(id); }
+    void setTrayBridge(QObject *bridge) { trayBridge = bridge; }
+    void clearTray() {
+        if (trayBridge)
+            QMetaObject::invokeMethod(trayBridge, "finished");
+        trayBridge = nullptr;
+    }
     void setFocusFor(std::uint32_t id) { setFocusItem(id ? node(id) : nullptr); }
     std::uint32_t focusedId() const { return focused ? focused->id : 0; }
     void reportMetricsNow() { reportMetrics(); }
@@ -642,6 +650,7 @@ private:
     std::uint32_t pressed = 0;
     NshItem *focused = nullptr;
     bool framePending = false;
+    QPointer<QObject> trayBridge;
 };
 
 class NshQuickWindow : public QQuickWindow {
@@ -893,7 +902,7 @@ int nsh_qt_run(Bytes title, int width, int height, bool show, void *context,
     int argc = 1;
     char name[] = "nsh";
     char *argv[] = {name, nullptr};
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
     QQuickWindow window;
     window.setTitle(QString::fromUtf8(reinterpret_cast<const char *>(title.data), title.len));
     window.resize(width, height);
@@ -1122,7 +1131,7 @@ void nsh_qt_pick_files(void *context, bool images, bool multiple,
             std::memcpy(copy, joined.constData(), std::size_t(joined.size()));
             picked(context, {copy, std::size_t(joined.size())});
         },
-        engine);
+        nullptr, engine);
     bridge->setEngine(engine);
     engine->rootContext()->setContextProperty(QStringLiteral("nshBridge"), bridge);
     engine->rootContext()->setContextProperty(QStringLiteral("nshMultiple"), multiple);
@@ -1183,7 +1192,8 @@ void nsh_qt_popup_menu(NshSurface *surface, const MenuItemWire *items, std::size
     const auto context = surface->context;
     auto *engine = new QQmlEngine();
     auto *bridge = new NshQmlBridge(
-        [context, selected](std::uint32_t id) { selected(context, id); }, nullptr, engine);
+        [context, selected](std::uint32_t id) { selected(context, id); }, nullptr, nullptr,
+        engine);
     bridge->setEngine(engine);
     engine->rootContext()->setContextProperty(QStringLiteral("nshBridge"), bridge);
     engine->rootContext()->setContextProperty(QStringLiteral("nshWindow"),
@@ -1225,6 +1235,56 @@ void nsh_qt_popup_menu(NshSurface *surface, const MenuItemWire *items, std::size
                           "Component.onCompleted: menu.popup(nshWindow, %1, %2)\n}\n")
                .arg(QString::number(x))
                .arg(QString::number(y));
+
+    QQmlComponent component(engine);
+    component.setData(qml.toUtf8(), QUrl());
+    if (!component.create())
+        qWarning() << component.errorString();
+}
+
+void nsh_qt_set_tray(NshSurface *surface, void *context, Bytes icon, Bytes tooltip,
+                     std::uint32_t click, const MenuItemWire *items, std::size_t count,
+                     void (*clicked)(void *, std::uint32_t)) {
+    if (!surface || !clicked)
+        return;
+    if (count == 0) {
+        surface->clearTray();
+        return;
+    }
+    auto *engine = new QQmlEngine();
+    auto *bridge = new NshQmlBridge(
+        nullptr, nullptr,
+        [context, clicked, click] { clicked(context, click); }, engine);
+    bridge->setEngine(engine);
+    surface->setTrayBridge(bridge);
+    engine->rootContext()->setContextProperty(QStringLiteral("nshBridge"), bridge);
+    const auto iconText = QString::fromUtf8(reinterpret_cast<const char *>(icon.data), int(icon.len));
+    const auto tooltipText =
+        QString::fromUtf8(reinterpret_cast<const char *>(tooltip.data), int(tooltip.len));
+    engine->rootContext()->setContextProperty(QStringLiteral("nshTrayIcon"), iconText);
+    engine->rootContext()->setContextProperty(QStringLiteral("nshTrayTooltip"), tooltipText);
+
+    QString qml = QStringLiteral(
+        "import QtQuick 6.0\nimport Qt.labs.platform 1.1\n"
+        "SystemTrayIcon { id: tray; visible: true; icon.source: nshTrayIcon; "
+        "tooltip: nshTrayTooltip\n"
+        "onActivated: function(reason) { nshBridge.trayActivated(reason) }\n"
+        "menu: Menu {\n");
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto &item = items[i];
+        if (item.parent != -1)
+            continue;
+        if (item.kind == 0) {
+            qml += QStringLiteral("MenuSeparator {}\n");
+        } else if (item.kind == 1) {
+            qml += QStringLiteral("MenuItem { text: \"%1\"; onTriggered: nshBridge.picked(%2) }\n")
+                       .arg(qmlText(item.label))
+                       .arg(item.id);
+        } else {
+            qml += QStringLiteral("Menu { title: \"%1\" }\n").arg(qmlText(item.label));
+        }
+    }
+    qml += QStringLiteral("}\nComponent.onCompleted: show()\n}\n");
 
     QQmlComponent component(engine);
     component.setData(qml.toUtf8(), QUrl());

@@ -211,6 +211,9 @@ void nsh_qt_pick_files(void *context, bool images, bool multiple,
                        void (*picked)(void *, Bytes));
 void nsh_qt_popup_menu(NshSurface *surface, const MenuItemWire *items, std::size_t count,
                        float x, float y, void (*selected)(void *, std::uint32_t));
+void nsh_qt_set_tray(NshSurface *surface, void *context, Bytes icon, Bytes tooltip,
+                     std::uint32_t click, const MenuItemWire *items, std::size_t count,
+                     void (*clicked)(void *, std::uint32_t));
 
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);

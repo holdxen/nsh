@@ -517,6 +517,16 @@ unsafe extern "C" {
         multiple: bool,
         picked: extern "C" fn(*mut c_void, Bytes),
     );
+    pub(crate) fn nsh_qt_set_tray(
+        surface: Surface,
+        context: *mut c_void,
+        icon: Bytes,
+        tooltip: Bytes,
+        click: u32,
+        items: *const MenuItemWire,
+        count: usize,
+        clicked: extern "C" fn(*mut c_void, u32),
+    );
     pub(crate) fn nsh_qt_popup_menu(
         surface: Surface,
         items: *const MenuItemWire,

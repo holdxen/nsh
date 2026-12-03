@@ -540,6 +540,19 @@ pub(crate) extern "C" fn pick_done(context: *mut c_void, bytes: crate::bridge::B
     let _ = sender.send(paths);
 }
 
+pub(crate) extern "C" fn tray_clicked(context: *mut c_void, id: NodeId) {
+    // SAFETY: Qt calls on the GUI thread with a live session.
+    let cx = unsafe { &*context.cast::<Session>() };
+    let Some(control) = cx.control() else {
+        return;
+    };
+    control.dispatch_event(
+        nsh_core::ROOT_ID,
+        EventKind::Menu,
+        EventPayload::Map(vec![("id", PayloadValue::Number(f64::from(id)))]),
+    );
+}
+
 pub(crate) extern "C" fn menu_selected(context: *mut c_void, id: NodeId) {
     // SAFETY: Qt calls on the GUI thread with a live session.
     let cx = unsafe { &*context.cast::<Session>() };
