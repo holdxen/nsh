@@ -195,19 +195,53 @@ fn path_op(op: &PathOp) -> String {
             num(v[2]),
             num(v[3])
         ),
-        PathOp::RoundRect(rect, radii) => format!(
-            "ctx.roundRect({}, {}, {}, {}, [{}, {}, {}, {}])",
-            num(rect[0]),
-            num(rect[1]),
-            num(rect[2]),
-            num(rect[3]),
-            num(radii[0]),
-            num(radii[1]),
-            num(radii[2]),
-            num(radii[3])
-        ),
+        // QML Canvas's Context2D has no `roundRect` (Qt 6.11 included):
+        // build the same path from lines and arcs instead.
+        PathOp::RoundRect(rect, radii) => round_rect(rect, radii),
         PathOp::Close => "ctx.closePath()".to_owned(),
     }
+}
+
+fn round_rect(rect: &[Num; 4], radii: &[Num; 4]) -> String {
+    let rounded = |value: Num| matches!(value, Num::Const(value) if value > 0.0);
+    let mut out = format!(
+        "var rrX={}, rrY={}, rrW={}, rrH={}, rrTL={}, rrTR={}, rrBR={}, rrBL={};\
+         ctx.moveTo(rrX+rrTL, rrY)",
+        num(rect[0]),
+        num(rect[1]),
+        num(rect[2]),
+        num(rect[3]),
+        num(radii[0]),
+        num(radii[1]),
+        num(radii[2]),
+        num(radii[3]),
+    );
+    if rounded(radii[1]) {
+        out.push_str(
+            ";ctx.lineTo(rrX+rrW-rrTR, rrY);ctx.arcTo(rrX+rrW, rrY, rrX+rrW, rrY+rrTR, rrTR)",
+        );
+    } else {
+        out.push_str(";ctx.lineTo(rrX+rrW, rrY)");
+    }
+    if rounded(radii[2]) {
+        out.push_str(";ctx.lineTo(rrX+rrW, rrY+rrH-rrBR);ctx.arcTo(rrX+rrW, rrY+rrH, rrX+rrW-rrBR, rrY+rrH, rrBR)");
+    } else {
+        out.push_str(";ctx.lineTo(rrX+rrW, rrY+rrH)");
+    }
+    if rounded(radii[3]) {
+        out.push_str(
+            ";ctx.lineTo(rrX+rrBL, rrY+rrH);ctx.arcTo(rrX, rrY+rrH, rrX, rrY+rrH-rrBL, rrBL)",
+        );
+    } else {
+        out.push_str(";ctx.lineTo(rrX, rrY+rrH)");
+    }
+    if rounded(radii[0]) {
+        out.push_str(";ctx.lineTo(rrX, rrY+rrTL);ctx.arcTo(rrX, rrY, rrX+rrTL, rrY, rrTL)");
+    } else {
+        out.push_str(";ctx.lineTo(rrX, rrY)");
+    }
+    out.push_str(";ctx.closePath()");
+    out
 }
 
 /// The `onPaint` body for `drawing`.
@@ -374,5 +408,22 @@ mod tests {
             script.contains("ctx.shadowOffsetX = 1; ctx.shadowOffsetY = 2;"),
             "{script}"
         );
+    }
+
+    #[test]
+    fn round_rect_builds_a_path_without_roundrect() {
+        let drawing = Painter::new()
+            .begin_path()
+            .round_rect(
+                nsh_core::geometry::Bounds::new(
+                    point(px(1.0), px(2.0)),
+                    nsh_core::geometry::Size::new(px(20.0), px(10.0)),
+                ),
+                px(4.0),
+            )
+            .finish();
+        let script = script(&drawing);
+        assert!(!script.contains("roundRect"), "{script}");
+        assert!(script.contains("ctx.arcTo("), "{script}");
     }
 }
