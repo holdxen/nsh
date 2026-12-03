@@ -447,6 +447,14 @@ fn Notifying() -> impl IntoElement {
     })
 }
 
+/// Follows the Qt color scheme through the environment.
+#[component]
+fn DarkAware() -> impl IntoElement {
+    view()
+        .flex_1()
+        .bg(move || rgb(if dark() { PRESSED_ONCE } else { PRESSED_TWICE }))
+}
+
 /// An app menu whose action changes the root, to verify native menu selection.
 #[component]
 fn AppMenu() -> impl IntoElement {
@@ -608,6 +616,7 @@ unsafe extern "C" {
     fn nsh_qt_test_click(window: NonNull<c_void>, x: i32, y: i32);
     fn nsh_qt_test_menu_action(title: *const c_char) -> bool;
     fn nsh_qt_test_notification_click() -> bool;
+    fn nsh_qt_set_color_scheme(dark: bool);
     fn nsh_qt_test_color(window: NonNull<c_void>, x: i32, y: i32, color: u32) -> bool;
     fn nsh_qt_test_resize(parent: NonNull<c_void>, width: i32, height: i32);
     fn nsh_qt_test_move(parent: NonNull<c_void>, x: i32);
@@ -1119,6 +1128,26 @@ fn gradient_backgrounds(window: NonNull<c_void>, parent: NonNull<c_void>) {
     near(253, 55, 0xf3c623, 10);
 }
 
+fn dark_scheme_follows_qt(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 120, 80);
+        app.set_parent_item(Some(parent));
+        nsh_qt_set_color_scheme(false);
+    }
+    app.load(EngineConfig::new(Root::of::<DarkAware>()))
+        .unwrap();
+    let pixel = |x, y, color| {
+        // SAFETY: The test runs on the GUI thread with a live window.
+        assert!(unsafe { nsh_qt_test_color(window, x, y, color) });
+    };
+    pixel(30, 30, PRESSED_TWICE);
+    // SAFETY: Qt updates the style hint and reports new metrics on the GUI thread.
+    unsafe { nsh_qt_set_color_scheme(true) };
+    pixel(30, 30, PRESSED_ONCE);
+}
+
 fn reports_shaders_unavailable(window: NonNull<c_void>, parent: NonNull<c_void>) {
     let mut app = AppView::new().unwrap();
     // SAFETY: The QML host lends a live parent for this test.
@@ -1214,6 +1243,7 @@ extern "C" fn test(
         app_menu_bar_triggers_selection(window, left);
         notifications_answer_and_press(window, left);
         reports_shaders_unavailable(window, left);
+        dark_scheme_follows_qt(window, left);
         keys_reach_the_focused_view(window, left);
         typing_into_an_input(window, left);
         tab_moves_between_inputs(window, left);
