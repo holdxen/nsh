@@ -539,6 +539,14 @@ unsafe extern "C" {
     fn nsh_qt_clear(surface: Surface);
     pub(crate) fn nsh_qt_set_focus(surface: Surface, id: NodeId);
     pub(crate) fn nsh_qt_window_action(surface: Surface, action: u8);
+    pub(crate) fn nsh_qt_set_canvas(
+        surface: Surface,
+        id: NodeId,
+        script: Bytes,
+        width: f32,
+        height: f32,
+    );
+    pub(crate) fn nsh_qt_canvas_resize(surface: Surface, id: NodeId, width: f32, height: f32);
     pub(crate) fn nsh_qt_key_with_modifiers(surface: Surface, key: Bytes, modifiers: u8, kind: u8);
     pub(crate) fn nsh_qt_input_value(surface: Surface, id: NodeId, text: Bytes, count: u32);
     pub(crate) fn nsh_qt_input_content(surface: Surface, id: NodeId, content: Rect);

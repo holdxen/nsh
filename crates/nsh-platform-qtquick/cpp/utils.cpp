@@ -17,6 +17,7 @@
 #include <QQmlEngine>
 #include <QApplication>
 #include <QPointer>
+#include <QQuickItem>
 #include <QUrl>
 #include "qml_bridge.h"
 #include <QFontMetricsF>
@@ -161,6 +162,22 @@ public:
                 [this] { reportMetrics(); });
     }
 
+    ~NshSurface() override {
+        // QML canvases own bindings created in the shared engine's context.
+        // Destroy them before the engine so their cleanup still has a context.
+        const auto canvases =
+            findChildren<QQuickItem *>(QStringLiteral("nsh-canvas-*"), Qt::FindChildrenRecursively);
+        for (auto *canvas : canvases)
+            delete canvas;
+        canvasEngine.reset();
+    }
+
+    QQmlEngine *qmlEngine() {
+        if (!canvasEngine)
+            canvasEngine = std::make_unique<QQmlEngine>();
+        return canvasEngine.get();
+    }
+
     SurfaceMetrics metrics() const {
         return {float(width()), float(height()),
                 window() ? float(window()->effectiveDevicePixelRatio()) : 1.0f,
@@ -197,6 +214,9 @@ public:
         if (window() && window()->mouseGrabberItem() == this)
             ungrabMouse();
         table->nodes.clear();
+        // Canvases are children of the nodes just cleared; their bindings live
+        // in this engine's context, so a later load gets a fresh engine.
+        canvasEngine.reset();
     }
 
     void requestFrame() {
@@ -657,6 +677,9 @@ private:
     NshItem *focused = nullptr;
     bool framePending = false;
     QPointer<QObject> trayBridge;
+    // Shared by the QML canvases of this surface, so their onPaint bindings
+    // keep a live context for as long as the mounted views exist.
+    std::unique_ptr<QQmlEngine> canvasEngine;
 };
 
 class NshQuickWindow : public QQuickWindow {
@@ -1321,6 +1344,46 @@ SurfaceMetrics nsh_qt_metrics(const NshSurface *surface) {
 
 void nsh_qt_clear(NshSurface *surface) {
     surface->clear();
+}
+
+void nsh_qt_set_canvas(NshSurface *surface, std::uint32_t id, Bytes script, float width,
+                       float height) {
+    if (!surface)
+        return;
+    auto *item = surface->nodeFor(id);
+    if (!item)
+        return;
+    const QString name = QStringLiteral("nsh-canvas-%1").arg(id);
+    if (auto *old = item->findChild<QQuickItem *>(name, Qt::FindDirectChildrenOnly))
+        delete old;
+    QByteArray qml = "import QtQuick 6.0\nCanvas { onPaint: {\n";
+    qml.append(reinterpret_cast<const char *>(script.data), int(script.len));
+    qml.append("\n} }\n");
+    QQmlEngine *engine = surface->qmlEngine();
+    QQmlComponent component(engine);
+    component.setData(qml, QUrl());
+    auto *canvas = qobject_cast<QQuickItem *>(component.create());
+    if (!canvas) {
+        qWarning() << component.errorString();
+        return;
+    }
+    canvas->setObjectName(name);
+    canvas->setParentItem(item);
+    canvas->setSize(QSizeF(width, height));
+    QMetaObject::invokeMethod(canvas, "requestPaint");
+}
+
+void nsh_qt_canvas_resize(NshSurface *surface, std::uint32_t id, float width, float height) {
+    if (!surface)
+        return;
+    auto *item = surface->nodeFor(id);
+    if (!item)
+        return;
+    const QString name = QStringLiteral("nsh-canvas-%1").arg(id);
+    if (auto *canvas = item->findChild<QQuickItem *>(name, Qt::FindDirectChildrenOnly)) {
+        canvas->setSize(QSizeF(width, height));
+        QMetaObject::invokeMethod(canvas, "requestPaint");
+    }
 }
 
 void nsh_qt_window_action(NshSurface *surface, std::uint8_t action) {

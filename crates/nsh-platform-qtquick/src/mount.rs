@@ -33,6 +33,7 @@ struct Interaction {
     focusable: Option<bool>,
     input: bool,
     key_capture: nsh_core::KeyCapture,
+    canvas: bool,
     parent: NodeId,
     origin: nsh_core::Point<nsh_core::Points>,
     size: Size<Points>,
@@ -451,6 +452,9 @@ impl Mounter {
         session: &crate::app::Session,
     ) {
         self.scale = session.scale();
+        // Canvas items are created after the Create ops they belong to are
+        // applied to the C++ node table.
+        let mut canvases = Vec::new();
         for item in &batch.items {
             let op = match item {
                 MountItem::Create { id, kind } => {
@@ -504,6 +508,16 @@ impl Mounter {
                         self.update_gradients(*id);
                     }
                     let item = self.interaction(*id);
+                    if size_changed && item.canvas {
+                        unsafe {
+                            bridge::nsh_qt_canvas_resize(
+                                surface,
+                                *id,
+                                frame.size.width.0,
+                                frame.size.height.0,
+                            )
+                        };
+                    }
                     if size_changed && item.image.has_source() {
                         item.image.resize(frame.size, scale);
                         if let Some((request, generation)) =
@@ -752,6 +766,13 @@ impl Mounter {
                     unsafe { bridge::nsh_qt_input_content(surface, *id, (*content).into()) };
                     continue;
                 }
+                MountItem::Canvas { id, drawing } => {
+                    let item = self.interaction(*id);
+                    item.canvas = true;
+                    let script = crate::canvas::script(drawing);
+                    canvases.push((*id, script));
+                    continue;
+                }
                 MountItem::Appearance { appearance } => {
                     session.set_appearance(control, *appearance);
                     continue;
@@ -811,6 +832,20 @@ impl Mounter {
         self.transforms.clear();
         self.layers.clear();
         self.stops.clear();
+        for (id, script) in canvases {
+            // Node creation and this batch's Frame are both applied now, so
+            // the interaction holds the canvas's final size.
+            let size = self.interaction(id).size;
+            unsafe {
+                bridge::nsh_qt_set_canvas(
+                    surface,
+                    id,
+                    script.as_str().into(),
+                    size.width.0,
+                    size.height.0,
+                )
+            };
+        }
         if cancelled
             || self
                 .press

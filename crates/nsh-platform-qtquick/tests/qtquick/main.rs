@@ -9,7 +9,7 @@ use std::{
 use nsh_core::{
     PressEvent, ResizeMode,
     desktop::{TitleBarStyle, WindowAttributes, WindowFrameStyle},
-    element::{ImageSrc, Root, desktop::window},
+    element::{ImageSrc, Painter, Root, desktop::window},
     geometry::{DevicePixels, Size, deg, percentage},
     prelude::*,
 };
@@ -408,6 +408,31 @@ fn GradientView() -> impl IntoElement {
                 .bg(rgb(0x222222))
                 .on_press(move |_: &()| resized.set(true)),
         )
+}
+
+/// A replayed core drawing: two fills, a filled path and text.
+#[component]
+fn CanvasScene() -> impl IntoElement {
+    view().flex_1().bg(rgb(0xffffff)).child(
+        canvas(|| {
+            Painter::new()
+                .fill_color(rgb(0x1e3a8a))
+                .fill_rect(0.0, 0.0, 40.0, 40.0)
+                .fill_color(rgb(0x2bb673))
+                .fill_rect(50.0, 0.0, 40.0, 40.0)
+                .fill_color(rgb(0xa01440))
+                .begin_path()
+                .move_to(0.0, 44.0)
+                .line_to(40.0, 44.0)
+                .line_to(20.0, 60.0)
+                .close_path()
+                .fill()
+                .font("700 20px sans-serif")
+                .fill_text("M", 60.0, 58.0)
+        })
+        .w(px(100.0))
+        .h(px(62.0)),
+    )
 }
 
 // A 32×16 picture: left half red, right half blue.
@@ -1042,6 +1067,29 @@ fn gradient_backgrounds(window: NonNull<c_void>, parent: NonNull<c_void>) {
     near(253, 55, 0xf3c623, 10);
 }
 
+fn canvas_replays_drawing(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 120, 80);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<CanvasScene>()))
+        .unwrap();
+    let pixel = |x, y, color| {
+        // SAFETY: The test runs on the GUI thread with a live window.
+        assert!(unsafe { nsh_qt_test_color(window, x, y, color) });
+    };
+    // The surface starts at (16, 12) in the window. The two fills and the
+    // triangle are at surface (10, 10), (60, 10) and (20, 52).
+    pixel(26, 22, 0x1e3a8a);
+    pixel(76, 22, 0x2bb673);
+    pixel(36, 64, 0xa01440);
+    // The "M" is drawn at surface x 60 with its baseline at y 58.
+    // SAFETY: The test runs on the GUI thread with a live window.
+    assert!(unsafe { nsh_qt_test_ink(window, 76, 54, 24, 16, COLOR_GLYPH) });
+}
+
 extern "C" fn test(
     context: *mut c_void,
     window: NonNull<c_void>,
@@ -1055,6 +1103,7 @@ extern "C" fn test(
         a_hidden_title_bar_uses_a_frameless_window(left);
         embedded_apps_share_a_window(window, left, right);
         gradient_backgrounds(window, left);
+        canvas_replays_drawing(window, left);
         keys_reach_the_focused_view(window, left);
         typing_into_an_input(window, left);
         tab_moves_between_inputs(window, left);

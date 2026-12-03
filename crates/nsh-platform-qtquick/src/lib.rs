@@ -6,6 +6,7 @@
 mod agent;
 mod app;
 mod bridge;
+mod canvas;
 #[cfg(feature = "dev")]
 mod dev;
 mod image;
