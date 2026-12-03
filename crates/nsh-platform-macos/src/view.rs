@@ -1578,6 +1578,17 @@ impl ViewObj {
             }
             parent = superview(&view);
         }
+        // A view of an overlay shown in a panel of its own
+        // ([`crate::popup`]): its root view is its logical ancestor.
+        if crate::popup::any_open() {
+            let mut parent = NshView::from_ns(self).and_then(|v| v.parent_view());
+            while let Some(view) = parent {
+                if let Some(surface) = view.0.input_surface() {
+                    return Some(surface);
+                }
+                parent = view.parent_view();
+            }
+        }
         None
     }
 
@@ -3712,6 +3723,14 @@ impl NshView {
             && s.input_count == 0
     }
 
+    /// The window whose first responder it is when it has the keyboard
+    /// focus: its own, or for a view of an overlay shown in a panel of its
+    /// own ([`crate::popup`]) the window the panel belongs to, which keeps
+    /// the keyboard.
+    pub(crate) fn key_window(&self) -> Option<Retained<objc2_app_kit::NSWindow>> {
+        self.ns().window().map(crate::popup::key_window)
+    }
+
     /// Whether it is `ancestor` or in its subtree: `isDescendantOf:`, which
     /// for a leaf (in no view hierarchy) asks of its parent.
     pub(crate) fn is_within(&self, ancestor: &NSView) -> bool {
@@ -3719,8 +3738,25 @@ impl NshView {
             Some(parent) => {
                 std::ptr::eq::<NSView>(self.ns(), ancestor) || parent.is_within(ancestor)
             }
-            None => self.ns().isDescendantOf(ancestor),
+            None => {
+                self.ns().isDescendantOf(ancestor)
+                    || (crate::popup::any_open() && self.logically_within(ancestor))
+            }
         }
+    }
+
+    /// Whether `ancestor` is it or one of its logical parents: a view of an
+    /// overlay shown in a panel of its own ([`crate::popup`]) is not in its
+    /// root view's AppKit hierarchy.
+    fn logically_within(&self, ancestor: &NSView) -> bool {
+        let mut at = Some(self.clone());
+        while let Some(view) = at {
+            if std::ptr::eq::<NSView>(view.ns(), ancestor) {
+                return true;
+            }
+            at = view.parent_view();
+        }
+        false
     }
 
     /// Whether its layer is in its parent's with no view in the hierarchy.
@@ -4156,7 +4192,9 @@ impl crate::sight::Tree for Views {
     }
 
     fn parent(&self, node: &NshView) -> Option<NshView> {
+        // An overlay in a panel of its own is the top of what shows there.
         node.parent_view()
+            .filter(|_| !crate::popup::any_open() || !crate::popup::adopted(node))
     }
 
     fn hidden(&self, node: &NshView) -> bool {
