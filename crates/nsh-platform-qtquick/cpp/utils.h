@@ -22,10 +22,13 @@ public:
     void setDecoration(const Decoration &style);
     void setGradients(const GradientLayer *layers, std::size_t count, const GradientStop *stops);
     void setPicture(const ImagePixels *picture, std::size_t key, QRectF bounds);
+    // The view's corner radii, applied when the picture reaches the surface.
+    void setRadii(const float *radii);
     // The content's offset: its children shift by (`dx`, `dy`).
     void setContentOffset(float dx, float dy);
     void setFrameOrigin(QPointF origin);
     void setTransform(const Transform *style);
+    const float *cornerRadii() const { return decoration.radii; }
     void reparentTo(QQuickItem *parent);
     bool hasTransformedChildren() const;
     // The deepest item of this subtree under `scene` (this one when the

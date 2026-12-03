@@ -125,6 +125,16 @@ fn TypingField() -> impl IntoElement {
 }
 
 #[component]
+fn RoundedPicture() -> impl IntoElement {
+    view().flex_1().bg(rgb(0xffffff)).child(
+        image(rgba_picture())
+            .w(px(80.0))
+            .h(px(80.0))
+            .rounded(px(20.0)),
+    )
+}
+
+#[component]
 fn TabStops() -> impl IntoElement {
     view()
         .flex_1()
@@ -542,6 +552,22 @@ fn ime_commit_reaches_the_input(window: NonNull<c_void>, parent: NonNull<c_void>
     assert!(unsafe { nsh_qt_test_color(window, 100, 100, PRESSED_ONCE) });
 }
 
+fn pictures_clip_to_rounded_corners(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 200, 110);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<RoundedPicture>()))
+        .unwrap();
+    let pixel = |x, y, color| {
+        assert!(unsafe { nsh_qt_test_color(window, x, y, color) });
+    };
+    pixel(40, 50, 0xdc283c);
+    pixel(18, 14, 0xffffff);
+}
+
 fn tab_moves_between_inputs(window: NonNull<c_void>, parent: NonNull<c_void>) {
     let mut app = AppView::new().unwrap();
     // SAFETY: The QML host lends a live parent for this test.
@@ -911,6 +937,7 @@ extern "C" fn test(
         typing_into_an_input(window, left);
         tab_moves_between_inputs(window, left);
         ime_commit_reaches_the_input(window, left);
+        pictures_clip_to_rounded_corners(window, left);
         scrolls_its_content(window, left);
         shows_pictures(window, left);
         draws_view_decorations(window, left);

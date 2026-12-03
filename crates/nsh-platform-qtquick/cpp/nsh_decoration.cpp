@@ -418,6 +418,7 @@ void NshItem::setPicture(const ImagePixels *picture, std::size_t key, QRectF bou
     if (!image)
         image = new NshImageItem(this);
     image->setPicture(picture, key, bounds);
+    image->setRadii(decoration.radii);
 }
 
 void NshItem::setDecoration(const Decoration &style) {
@@ -429,6 +430,8 @@ void NshItem::setDecoration(const Decoration &style) {
         }
     }
     decoration = style;
+    if (image)
+        image->setRadii(decoration.radii);
     updateBackground();
     if (hasBorder) {
         if (!border)
