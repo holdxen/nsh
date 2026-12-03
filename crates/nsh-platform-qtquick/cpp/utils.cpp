@@ -4,6 +4,7 @@
 
 #include <QKeyEvent>
 #include <QCloseEvent>
+#include <QBuffer>
 
 #include <QGuiApplication>
 #include <QMouseEvent>
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -239,14 +241,30 @@ protected:
     }
 
     void wheelEvent(QWheelEvent *event) override {
-        // The deepest scroll view under the pointer takes the notch, as
-        // every backend routes it.
-        // The innermost view under the pointer, then the nearest view it
-        // scrolls in (its ancestors, since the pointer may be on a child).
+        const auto pixels = event->pixelDelta();
+        const auto angle = event->angleDelta();
+        // Qt reports a notch as 120 units of an angle, `/ 2` its points
+        // on the desktops (the pixel delta where the system gives one).
+        const float dx = pixels.isNull() ? -angle.x() / 2.0f : -pixels.x();
+        const float dy = pixels.isNull() ? -angle.y() / 2.0f : -pixels.y();
+        event->setAccepted(injectScroll(event->position(), dx, dy));
+    }
+
+public:
+    // Sends bytes as a DOM key to the focused view (`kind`: 1 down, 2 up).
+    void injectKey(Bytes key, std::uint8_t kind) {
+        if (focused)
+            callbacks.key(context, this, focused->id, key, 0, false, kind);
+    }
+
+    // The innermost scroll view under `position` takes the delta, in points.
+    bool injectScroll(QPointF position, float dx, float dy) {
+        if (dx == 0 && dy == 0)
+            return false;
         NshItem *under = nullptr;
         for (auto *child : childItems()) {
             if (auto *item = dynamic_cast<NshItem *>(child))
-                if (auto *hit = item->under(mapToScene(event->position())))
+                if (auto *hit = item->under(mapToScene(position)))
                     under = hit;
         }
         NshItem *target = under;
@@ -261,24 +279,13 @@ protected:
                 }
             }
         }
-        if (!target) {
-            event->ignore();
-            return;
-        }
-        const auto pixels = event->pixelDelta();
-        const auto angle = event->angleDelta();
-        // Qt reports a notch as 120 units of an angle, `/ 2` its points
-        // on the desktops (the pixel delta where the system gives one).
-        const float dx = pixels.isNull() ? -angle.x() / 2.0f : -pixels.x();
-        const float dy = pixels.isNull() ? -angle.y() / 2.0f : -pixels.y();
-        if (dx == 0 && dy == 0) {
-            event->ignore();
-            return;
-        }
+        if (!target)
+            return false;
         callbacks.wheel(context, this, target->id, dx, dy);
-        event->accept();
+        return true;
     }
 
+protected:
     void mouseUngrabEvent() override {
         if (pressed)
             finish(PointerPhase::Cancel, pressPosition);
@@ -688,6 +695,57 @@ void nsh_qt_window_center(NshWindow *window, int display) {
     const auto size = window->window->size();
     window->window->setGeometry(QRect(area.center() - QPoint(size.width() / 2, size.height() / 2),
                                       size));
+}
+
+bool nsh_qt_bounds(NshSurface *surface, std::uint32_t id, Rect *out) {
+    if (!surface || !out)
+        return false;
+    QQuickItem *item = surface->nodeFor(id);
+    if (!item)
+        return false;
+    const auto rect = surface->mapRectFromItem(item, item->boundingRect());
+    *out = {float(rect.x()), float(rect.y()), float(rect.width()), float(rect.height())};
+    return true;
+}
+
+void nsh_qt_pointer(NshSurface *surface, std::uint8_t kind, float x, float y) {
+    if (!surface || !surface->window())
+        return;
+    const QPointF local(x, y);
+    const QPointF global = surface->mapToGlobal(local);
+    const auto type = kind == 1 ? QEvent::MouseButtonPress
+                      : kind == 2 ? QEvent::MouseMove
+                      : kind == 3 ? QEvent::MouseButtonRelease
+                                  : QEvent::MouseMove;
+    const auto buttons = kind == 3 ? Qt::NoButton : Qt::LeftButton;
+    QMouseEvent event(type, local, global, Qt::LeftButton, buttons, Qt::NoModifier);
+    QCoreApplication::sendEvent(surface, &event);
+}
+
+void nsh_qt_key(NshSurface *surface, Bytes key, std::uint8_t kind) {
+    if (surface)
+        surface->injectKey(key, kind);
+}
+
+void nsh_qt_scroll(NshSurface *surface, float x, float y, float dx, float dy) {
+    if (surface)
+        surface->injectScroll(QPointF(x, y), dx, dy);
+}
+
+Bytes nsh_qt_screenshot(NshSurface *surface) {
+    if (!surface || !surface->window())
+        return {nullptr, 0};
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    surface->window()->grabWindow().save(&buffer, "PNG");
+    auto *copy = new std::uint8_t[std::size_t(bytes.size())];
+    std::memcpy(copy, bytes.constData(), std::size_t(bytes.size()));
+    return {copy, std::size_t(bytes.size())};
+}
+
+void nsh_qt_drop_bytes(const std::uint8_t *data) {
+    delete[] data;
 }
 
 SurfaceMetrics nsh_qt_metrics(const NshSurface *surface) {

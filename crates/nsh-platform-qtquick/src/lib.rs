@@ -2,6 +2,8 @@
 
 #![cfg(feature = "qt")]
 
+#[cfg(feature = "dev")]
+mod agent;
 mod app;
 mod bridge;
 #[cfg(feature = "dev")]

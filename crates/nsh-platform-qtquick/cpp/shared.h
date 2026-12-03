@@ -164,6 +164,18 @@ void nsh_qt_window_set_transient(NshWindow *, NshWindow *parent, bool modal);
 void nsh_qt_window_set_frame(NshWindow *, bool systemFrame);
 // `display` indexes QGuiApplication::screens(); negative is the primary one.
 void nsh_qt_window_center(NshWindow *, int display);
+
+// Test-agent hooks. Bounds are a mounted view's unclipped box in surface
+// coordinates; pointer kinds are 1 down, 2 move, 3 up, 4 cancel. Key kinds
+// are 1 down, 2 up. The screenshot is an owned PNG buffer, freed with
+// `nsh_qt_drop_bytes`.
+bool nsh_qt_bounds(NshSurface *, std::uint32_t id, Rect *bounds);
+void nsh_qt_pointer(NshSurface *, std::uint8_t kind, float x, float y);
+void nsh_qt_key(NshSurface *, Bytes key, std::uint8_t kind);
+void nsh_qt_scroll(NshSurface *, float x, float y, float dx, float dy);
+Bytes nsh_qt_screenshot(NshSurface *);
+void nsh_qt_drop_bytes(const std::uint8_t *data);
+
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);
 void post_to_main_thread(NshSurface *, void *task, void (*call)(void *, void *), void (*drop)(void *));

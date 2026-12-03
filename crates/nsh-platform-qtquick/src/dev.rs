@@ -10,6 +10,7 @@ use nsh_dev::{
     protocol::{BundleFormat, HostPlatform},
 };
 use nsh_engine::{App, BYTECODE_VERSION, Bundle, EngineConfig, HotUpdate, Limits, Policy};
+use nsh_testing::agent::Tester;
 
 use crate::{
     app::{Session, Work},
@@ -68,6 +69,7 @@ fn host_platform() -> HostPlatform {
 /// One development connection, owned by the surface it loads apps into.
 pub(super) struct DevSession {
     _client: Arc<DevClient>,
+    _tester: Arc<Tester>,
     surface: Surface,
     assets: Arc<ServerAssets>,
     running: Option<(u64, u64)>,
@@ -90,11 +92,32 @@ impl DevSession {
             .flat_map(Registry::sets)
             .filter_map(|set| set.specifier().map(str::to_owned))
             .collect();
+        host.tests = true;
+        // Dev sessions can also be driven by `nsh test --attach`: attaching
+        // a model leaves the app running without taking over its input.
+        host.attach = true;
+        let attach = move |model| {
+            // The model must be attached before the first bundle starts the
+            // engine; the work queue runs this on the Qt GUI thread.
+            surface.post(Work::Agent(Box::new(move |session| {
+                session.test_model = Some(model);
+            })));
+            Box::new(crate::agent::QtNative::new(surface)) as Box<dyn nsh_testing::agent::Native>
+        };
+        let tester = Tester::with_attach(attach, attach);
         log::info!("Connecting to {url}");
+        let tests = tester.clone();
         let poster = move |event| surface.post(Work::Dev(Box::new(event)));
-        let client = Arc::new(DevClient::start(url, host, poster)?);
+        let client = Arc::new(DevClient::start(url, host, move |event| {
+            let Some(event) = tests.event(event) else {
+                return;
+            };
+            poster(event);
+        })?);
+        tester.set_client(&client);
         Ok(Self {
             _client: client,
+            _tester: tester,
             surface,
             assets,
             running: None,
@@ -183,15 +206,12 @@ impl DevSession {
                 log::error!("{message}");
             }
             DevEvent::Root => log::warn!("This host runs bundles, not the app's Rust root"),
-            // Test steps need an agent for this platform; the host does not
-            // advertise them in `HostInfo::tests`.
+            // The tester consumes these before they reach the GUI thread.
             DevEvent::Testing
             | DevEvent::Attachable
             | DevEvent::Step { .. }
             | DevEvent::TestSetup { .. }
-            | DevEvent::Fetch { .. } => {
-                log::warn!("This host does not take dev-server test steps");
-            }
+            | DevEvent::Fetch { .. } => {}
             // Events added later for other hosts (`DevEvent` is non-exhaustive).
             _ => {}
         }

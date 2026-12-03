@@ -281,6 +281,8 @@ pub(crate) struct Session {
     image_cache: Option<nsh_core::image::DiskCache>,
     #[cfg(feature = "dev")]
     dev: Option<crate::dev::DevSession>,
+    #[cfg(feature = "dev")]
+    pub(crate) test_model: Option<std::sync::Arc<nsh_testing::agent::Model>>,
 }
 
 impl Default for Session {
@@ -298,6 +300,8 @@ impl Default for Session {
             image_cache: None,
             #[cfg(feature = "dev")]
             dev: None,
+            #[cfg(feature = "dev")]
+            test_model: None,
         }
     }
 }
@@ -337,8 +341,23 @@ impl Session {
             }
             .access(),
         };
+        #[cfg(feature = "dev")]
+        if let Some(model) = &self.test_model {
+            model.set_up_engine(&mut config);
+        }
         let scale = self.scale.clone();
-        let engine = Engine::start(config, move || QtTextEngine::new(scale), Sink(surface))?;
+        #[cfg(feature = "dev")]
+        let sink = Sink {
+            surface,
+            model: self.test_model.clone(),
+        };
+        #[cfg(not(feature = "dev"))]
+        let sink = Sink { surface };
+        let engine = Engine::start(config, move || QtTextEngine::new(scale), sink)?;
+        #[cfg(feature = "dev")]
+        if let Some(model) = &self.test_model {
+            model.engine_started(engine.control());
+        }
         self.image_cache = engine.image_cache();
         self.media_files = engine.media_files();
         *self.engine.borrow_mut() = Some(engine);
@@ -355,6 +374,11 @@ impl Session {
         surface.clear();
         self.with_windows(|windows| windows.clear());
         self.mounter.replace(Mounter::default());
+    }
+
+    #[cfg(feature = "dev")]
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        self.surface.get()
     }
 
     pub(crate) fn scale(&self) -> f32 {
@@ -444,19 +468,29 @@ pub(crate) extern "C" fn frame(context: *mut c_void) {
     }
 }
 
-struct Sink(Surface);
+struct Sink {
+    surface: Surface,
+    #[cfg(feature = "dev")]
+    model: Option<std::sync::Arc<nsh_testing::agent::Model>>,
+}
 
 impl MountSink for Sink {
     fn submit(&self, batch: MountBatch) {
-        self.0.post(Work::Mount(batch));
+        #[cfg(feature = "dev")]
+        if let Some(model) = &self.model {
+            model.apply(&nsh_core::MountBatch {
+                items: batch.items.clone(),
+            });
+        }
+        self.surface.post(Work::Mount(batch));
     }
 
     fn request_frame(&self) {
-        self.0.post(Work::RequestFrame);
+        self.surface.post(Work::RequestFrame);
     }
 
     fn run_on_main_thread(&self, task: MainThreadTask) {
-        self.0.post(Work::Task(task));
+        self.surface.post(Work::Task(task));
     }
 }
 
@@ -467,6 +501,8 @@ pub(crate) enum Work {
     Image(crate::image::Loaded),
     #[cfg(feature = "dev")]
     Dev(Box<DevEvent>),
+    #[cfg(feature = "dev")]
+    Agent(Box<dyn FnOnce(&mut Session) + Send>),
     Wheel {
         id: nsh_core::NodeId,
         dx: f32,
@@ -503,6 +539,12 @@ impl Work {
                 if let (Some(surface), Some(control)) = (cx.surface.get(), cx.control()) {
                     cx.mounter.borrow_mut().image(surface, &control, loaded);
                 }
+            }
+            #[cfg(feature = "dev")]
+            Self::Agent(task) => {
+                // SAFETY: Qt delivers this on the surface's GUI thread.
+                let cx = unsafe { &mut *context.cast::<Session>() };
+                task(cx);
             }
             #[cfg(feature = "dev")]
             Self::Dev(event) => {

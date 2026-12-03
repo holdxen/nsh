@@ -4124,6 +4124,7 @@ dependencies = [
  "nsh-core",
  "nsh-dev",
  "nsh-engine",
+ "nsh-testing",
  "ureq",
 ]
 

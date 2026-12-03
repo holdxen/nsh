@@ -21,9 +21,32 @@ impl Bytes {
     /// # Safety
     /// `data` must point to `len` bytes of UTF-8 that stay alive for the
     /// call, as Qt lends them.
+    pub(crate) unsafe fn as_slice(&self) -> &[u8] {
+        // SAFETY: The caller vouches for the pointer and its lifetime.
+        unsafe { std::slice::from_raw_parts(self.data, self.len) }
+    }
+
+    #[cfg(feature = "dev")]
+    pub(crate) unsafe fn into_owned(self) -> Vec<u8> {
+        // SAFETY: Qt hands us an owned buffer for one call, freed below.
+        let bytes = unsafe { self.as_slice() }.to_vec();
+        // SAFETY: The pointer came from Qt's owned screenshot buffer.
+        unsafe { nsh_qt_drop_bytes(self.data) };
+        bytes
+    }
+
     pub(crate) unsafe fn as_str(&self) -> &str {
         // SAFETY: The caller vouches for the pointer and its lifetime.
-        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.data, self.len)) }
+        unsafe { std::str::from_utf8_unchecked(self.as_slice()) }
+    }
+}
+
+impl From<&[u8]> for Bytes {
+    fn from(value: &[u8]) -> Self {
+        Self {
+            data: value.as_ptr(),
+            len: value.len(),
+        }
     }
 }
 
@@ -260,6 +283,10 @@ pub(crate) struct Surface(NonNull<NativeSurface>);
 // invocation. The UI thread joins the engine before destroying the surface.
 unsafe impl Send for Surface {}
 
+// SAFETY: The handle is only used to queue work through Qt's thread-safe
+// invocation; native calls with it happen on the GUI thread.
+unsafe impl Sync for Surface {}
+
 impl Surface {
     pub(crate) fn from_raw(native: *mut NativeSurface) -> Option<Self> {
         NonNull::new(native).map(Self)
@@ -424,6 +451,18 @@ unsafe extern "C" {
     pub(crate) fn nsh_qt_window_set_transient(window: Window, parent: Option<Window>, modal: bool);
     pub(crate) fn nsh_qt_window_set_frame(window: Window, system_frame: bool);
     pub(crate) fn nsh_qt_window_center(window: Window, display: i32);
+    #[cfg(feature = "dev")]
+    pub(crate) fn nsh_qt_bounds(surface: Surface, id: NodeId, bounds: *mut Rect) -> bool;
+    #[cfg(feature = "dev")]
+    pub(crate) fn nsh_qt_pointer(surface: Surface, kind: u8, x: f32, y: f32);
+    #[cfg(feature = "dev")]
+    pub(crate) fn nsh_qt_key(surface: Surface, key: Bytes, kind: u8);
+    #[cfg(feature = "dev")]
+    pub(crate) fn nsh_qt_scroll(surface: Surface, x: f32, y: f32, dx: f32, dy: f32);
+    #[cfg(feature = "dev")]
+    pub(crate) fn nsh_qt_screenshot(surface: Surface) -> Bytes;
+    #[cfg(feature = "dev")]
+    pub(crate) fn nsh_qt_drop_bytes(data: *const u8);
     fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
     fn nsh_qt_clear(surface: Surface);
     fn post_to_main_thread(
