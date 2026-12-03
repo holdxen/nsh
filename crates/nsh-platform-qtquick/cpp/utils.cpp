@@ -259,6 +259,11 @@ public:
         // Canvases are children of the nodes just cleared; their bindings live
         // in this engine's context, so a later load gets a fresh engine.
         canvasEngine.reset();
+        // The tray's click callback borrows the old session; drop it with the app.
+        notifications.tray.reset();
+        notifications.shownId.clear();
+        notifications.pressed = nullptr;
+        notifications.context = nullptr;
     }
 
     void requestFrame() {
