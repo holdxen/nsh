@@ -223,6 +223,20 @@ void nsh_qt_set_app_menu(NshSurface *surface, void *context, const MenuItemWire 
                          std::size_t count,
                          void (*selected)(void *, std::uint32_t id, std::uint8_t role));
 
+// System notifications through the platform's tray icon. `answered` reports
+// a permission's name or whether a notification was shown; `pressed` reports
+// the id of a notification the user clicked.
+void nsh_qt_notification_permission(void *context, std::uint32_t id, bool ask,
+                                    void (*answered)(void *, std::uint32_t, Bytes));
+void nsh_qt_show_notification(NshSurface *surface, void *context, std::uint32_t id, Bytes nid,
+                              Bytes title, Bytes body, bool silent,
+                              void (*answered)(void *, std::uint32_t, bool));
+void nsh_qt_close_notification(NshSurface *surface, Bytes id);
+void nsh_qt_close_all_notifications(NshSurface *surface);
+void nsh_qt_listen_notifications(NshSurface *surface, void *context,
+                                 void (*pressed)(void *, Bytes));
+void nsh_qt_set_badge(std::uint32_t count);
+
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);
 void nsh_qt_set_focus(NshSurface *, std::uint32_t id);

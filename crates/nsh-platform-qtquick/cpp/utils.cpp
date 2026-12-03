@@ -20,6 +20,9 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QApplication>
+#include <QSystemTrayIcon>
+#include <QIcon>
+#include <QPixmap>
 #include <QPointer>
 #include <QQuickItem>
 #include <QUrl>
@@ -52,6 +55,9 @@ QColor nshColor(std::uint32_t rgba) {
 }
 
 namespace {
+// The tray that last showed a notification: native tests click it.
+QPointer<QSystemTrayIcon> lastNotificationTray;
+
 Hit hit(const NshItem &item, QPointF local) {
     return {item.id, float(local.x()), float(local.y()), float(item.width()), float(item.height())};
 }
@@ -175,15 +181,44 @@ public:
             delete canvas;
         canvasEngine.reset();
         appMenu.reset();
+        notifications.tray.reset();
     }
 
     void setAppMenu(std::unique_ptr<QMenuBar> menu) { appMenu = std::move(menu); }
+
+    QSystemTrayIcon *notificationTray() {
+        if (!notifications.tray) {
+            notifications.tray = std::make_unique<QSystemTrayIcon>(this);
+            QPixmap icon(16, 16);
+            icon.fill(QColor(0x19, 0x75, 0xd4));
+            notifications.tray->setIcon(QIcon(icon));
+            lastNotificationTray = notifications.tray.get();
+            connect(notifications.tray.get(), &QSystemTrayIcon::messageClicked, this, [this] {
+                if (!notifications.pressed || notifications.shownId.isEmpty())
+                    return;
+                const auto bytes = notifications.shownId.toUtf8();
+                notifications.pressed(notifications.context,
+                                      Bytes{reinterpret_cast<const std::uint8_t *>(bytes.constData()),
+                                            std::size_t(bytes.size())});
+            });
+        }
+        return notifications.tray.get();
+    }
+
+    struct Notifications {
+        std::unique_ptr<QSystemTrayIcon> tray;
+        QString shownId;
+        void (*pressed)(void *, Bytes) = nullptr;
+        void *context = nullptr;
+    };
 
     QQmlEngine *qmlEngine() {
         if (!canvasEngine)
             canvasEngine = std::make_unique<QQmlEngine>();
         return canvasEngine.get();
     }
+
+    Notifications &notificationState() { return notifications; }
 
     SurfaceMetrics metrics() const {
         return {float(width()), float(height()),
@@ -689,6 +724,7 @@ private:
     std::unique_ptr<QQmlEngine> canvasEngine;
     // macOS's native application menu. Other desktops let the app draw its own.
     std::unique_ptr<QMenuBar> appMenu;
+    Notifications notifications;
 };
 
 class NshQuickWindow : public QQuickWindow {
@@ -1400,6 +1436,73 @@ void nsh_qt_set_app_menu(NshSurface *surface, void *context, const MenuItemWire 
     Q_UNUSED(count);
     Q_UNUSED(selected);
 #endif
+}
+
+void nsh_qt_notification_permission(void *context, std::uint32_t id, bool ask,
+                                    void (*answered)(void *, std::uint32_t, Bytes)) {
+    Q_UNUSED(ask); // Qt has no permission prompt; the tray reports availability.
+    if (!answered)
+        return;
+    const char *name = QSystemTrayIcon::isSystemTrayAvailable() ? "granted" : "unavailable";
+    answered(context, id,
+             Bytes{reinterpret_cast<const std::uint8_t *>(name), std::strlen(name)});
+}
+
+void nsh_qt_show_notification(NshSurface *surface, void *context, std::uint32_t id, Bytes nid,
+                              Bytes title, Bytes body, bool silent,
+                              void (*answered)(void *, std::uint32_t, bool)) {
+    if (!surface || !answered)
+        return;
+    auto toText = [](Bytes bytes) {
+        return QString::fromUtf8(reinterpret_cast<const char *>(bytes.data), int(bytes.len));
+    };
+    const bool shown = QSystemTrayIcon::isSystemTrayAvailable();
+    if (shown) {
+        auto *tray = surface->notificationTray();
+        tray->show();
+        surface->notificationState().shownId = toText(nid);
+        tray->showMessage(toText(title), toText(body),
+                          silent ? QSystemTrayIcon::NoIcon : QSystemTrayIcon::Information, 5000);
+    }
+    answered(context, id, shown);
+}
+
+void nsh_qt_close_notification(NshSurface *surface, Bytes id) {
+    if (!surface || !surface->notificationState().tray)
+        return;
+    const auto wanted = QString::fromUtf8(reinterpret_cast<const char *>(id.data), int(id.len));
+    if (wanted.isEmpty() || wanted == surface->notificationState().shownId) {
+        surface->notificationState().tray->hide();
+        surface->notificationState().shownId.clear();
+    }
+}
+
+void nsh_qt_close_all_notifications(NshSurface *surface) {
+    if (!surface)
+        return;
+    if (surface->notificationState().tray)
+        surface->notificationState().tray->hide();
+    surface->notificationState().shownId.clear();
+}
+
+void nsh_qt_listen_notifications(NshSurface *surface, void *context,
+                                 void (*pressed)(void *, Bytes)) {
+    if (!surface)
+        return;
+    surface->notificationState().pressed = pressed;
+    surface->notificationState().context = context;
+}
+
+void nsh_qt_set_badge(std::uint32_t count) {
+    Q_UNUSED(count); // Qt has no cross-platform app badge.
+}
+
+// Native test hook: emulates the user clicking the last shown notification.
+extern "C" bool nsh_qt_test_notification_click() {
+    if (!lastNotificationTray)
+        return false;
+    lastNotificationTray->messageClicked();
+    return true;
 }
 
 void nsh_qt_window_attention(NshWindow *window, bool critical) {

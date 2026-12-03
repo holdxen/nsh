@@ -13,6 +13,7 @@ mod image;
 mod keys;
 mod log;
 mod mount;
+mod notifications;
 mod scroll;
 mod text;
 mod window;

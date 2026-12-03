@@ -312,6 +312,10 @@ impl Mounter {
                 })));
                 return;
             }
+            Command::Notification(notification) => {
+                crate::notifications::command(surface, control, session, notification);
+                return;
+            }
             _ => {}
         }
         let Command::Desktop(desktop) = command else {

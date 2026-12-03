@@ -544,6 +544,30 @@ unsafe extern "C" {
         count: usize,
         selected: extern "C" fn(*mut c_void, u32, u8),
     );
+    pub(crate) fn nsh_qt_notification_permission(
+        context: *mut c_void,
+        id: u32,
+        ask: bool,
+        answered: extern "C" fn(*mut c_void, u32, Bytes),
+    );
+    pub(crate) fn nsh_qt_show_notification(
+        surface: Surface,
+        context: *mut c_void,
+        id: u32,
+        nid: Bytes,
+        title: Bytes,
+        body: Bytes,
+        silent: bool,
+        answered: extern "C" fn(*mut c_void, u32, bool),
+    );
+    pub(crate) fn nsh_qt_close_notification(surface: Surface, id: Bytes);
+    pub(crate) fn nsh_qt_close_all_notifications(surface: Surface);
+    pub(crate) fn nsh_qt_listen_notifications(
+        surface: Surface,
+        context: *mut c_void,
+        pressed: extern "C" fn(*mut c_void, Bytes),
+    );
+    pub(crate) fn nsh_qt_set_badge(count: u32);
     pub(crate) fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
     fn nsh_qt_clear(surface: Surface);
     pub(crate) fn nsh_qt_set_focus(surface: Surface, id: NodeId);

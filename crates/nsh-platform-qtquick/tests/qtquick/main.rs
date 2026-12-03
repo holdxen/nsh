@@ -14,6 +14,7 @@ use nsh_core::{
         desktop::{MenuItem, set_application_menu, window},
     },
     geometry::{DevicePixels, Size, deg, percentage},
+    notifications::Notification,
     prelude::*,
 };
 use nsh_engine::EngineConfig;
@@ -413,6 +414,29 @@ fn GradientView() -> impl IntoElement {
         )
 }
 
+/// Shows a notification and records its answer and a press in the root color.
+#[component]
+fn Notifying() -> impl IntoElement {
+    let shown = signal(false);
+    let pressed = signal(false);
+    spawn(async move {
+        let _permission = request_notification_permission().await;
+        let answered = show_notification(Notification::new("msg", "Title", "Body")).await;
+        shown.set(answered);
+        let _id = next_notification_press().await;
+        pressed.set(true);
+    });
+    view().flex_1().bg(move || {
+        rgb(if pressed.get() {
+            PRESSED_ONCE
+        } else if shown.get() {
+            PRESSED_TWICE
+        } else {
+            INITIAL
+        })
+    })
+}
+
 /// An app menu whose action changes the root, to verify native menu selection.
 #[component]
 fn AppMenu() -> impl IntoElement {
@@ -573,6 +597,7 @@ unsafe extern "C" {
     fn nsh_qt_test_window_visible(window: NonNull<c_void>) -> bool;
     fn nsh_qt_test_click(window: NonNull<c_void>, x: i32, y: i32);
     fn nsh_qt_test_menu_action(title: *const c_char) -> bool;
+    fn nsh_qt_test_notification_click() -> bool;
     fn nsh_qt_test_color(window: NonNull<c_void>, x: i32, y: i32, color: u32) -> bool;
     fn nsh_qt_test_resize(parent: NonNull<c_void>, width: i32, height: i32);
     fn nsh_qt_test_move(parent: NonNull<c_void>, x: i32);
@@ -1084,6 +1109,26 @@ fn gradient_backgrounds(window: NonNull<c_void>, parent: NonNull<c_void>) {
     near(253, 55, 0xf3c623, 10);
 }
 
+fn notifications_answer_and_press(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 120, 80);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<Notifying>()))
+        .unwrap();
+    let pixel = |x, y, color| {
+        // SAFETY: The test runs on the GUI thread with a live window.
+        assert!(unsafe { nsh_qt_test_color(window, x, y, color) });
+    };
+    // The permission answer and the show answer both reach the app.
+    pixel(30, 30, PRESSED_TWICE);
+    // SAFETY: The helper emits a click on the live tray icon.
+    assert!(unsafe { nsh_qt_test_notification_click() });
+    pixel(30, 30, PRESSED_ONCE);
+}
+
 fn app_menu_bar_triggers_selection(window: NonNull<c_void>, parent: NonNull<c_void>) {
     // Only macOS shows a native application menu; elsewhere the app draws its own.
     if !cfg!(target_os = "macos") {
@@ -1144,6 +1189,7 @@ extern "C" fn test(
         gradient_backgrounds(window, left);
         canvas_replays_drawing(window, left);
         app_menu_bar_triggers_selection(window, left);
+        notifications_answer_and_press(window, left);
         keys_reach_the_focused_view(window, left);
         typing_into_an_input(window, left);
         tab_moves_between_inputs(window, left);

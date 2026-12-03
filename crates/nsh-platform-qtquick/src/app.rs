@@ -278,6 +278,7 @@ pub(crate) struct Session {
     engine: RefCell<Option<Engine>>,
     pub(crate) mounter: RefCell<Mounter>,
     pub(crate) windows: RefCell<crate::window::Windows>,
+    pub(crate) notifications: RefCell<crate::notifications::State>,
     surface: Cell<Option<Surface>>,
     environment: Cell<Environment>,
     /// The app's forced appearance, from `MountItem::Appearance`.
@@ -301,6 +302,7 @@ impl Default for Session {
             engine: RefCell::default(),
             mounter: RefCell::default(),
             windows: RefCell::default(),
+            notifications: RefCell::default(),
             surface: Cell::default(),
             environment: Cell::default(),
             appearance: Cell::default(),
@@ -341,6 +343,7 @@ impl Session {
         env.tab_bar = false;
         env.scheme_links = Some(false);
         env.clipboard_images = Some(false);
+        env.notifications = true;
         metrics.apply(env);
         self.system_dark.set(metrics.dark);
         env.color_scheme = self.appearance.get().resolve(env.color_scheme);
@@ -390,6 +393,7 @@ impl Session {
         surface.clear();
         self.with_windows(|windows| windows.clear());
         self.mounter.replace(Mounter::default());
+        *self.notifications.borrow_mut() = crate::notifications::State::default();
     }
 
     pub(crate) fn scale(&self) -> f32 {
