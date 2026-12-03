@@ -83,6 +83,18 @@ extern "C" bool nsh_qt_test_window_visible(QQuickWindow *window) {
     return !hidden;
 }
 
+extern "C" bool nsh_qt_test_window_frameless(QQuickWindow *window) {
+    return window->flags().testFlag(Qt::FramelessWindowHint);
+}
+
+extern "C" QQuickWindow *nsh_qt_test_window_transient(QQuickWindow *window) {
+    return qobject_cast<QQuickWindow *>(window->transientParent());
+}
+
+extern "C" bool nsh_qt_test_window_modal(QQuickWindow *window) {
+    return window->modality() != Qt::NonModal;
+}
+
 extern "C" void nsh_qt_test_click(QQuickWindow *window, int x, int y) {
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(x, y));
 }

@@ -664,6 +664,32 @@ void nsh_qt_window_set_resizable(NshWindow *window, bool resizable) {
     window->window->setFlags(flags);
 }
 
+void nsh_qt_window_set_transient(NshWindow *window, NshWindow *parent, bool modal) {
+    window->window->setTransientParent(parent ? parent->window.get() : nullptr);
+    window->window->setModality(modal ? Qt::WindowModal : Qt::NonModal);
+}
+
+void nsh_qt_window_set_frame(NshWindow *window, bool systemFrame) {
+    auto flags = window->window->flags();
+    if (systemFrame)
+        flags &= ~Qt::FramelessWindowHint;
+    else
+        flags |= Qt::FramelessWindowHint;
+    window->window->setFlags(flags);
+}
+
+void nsh_qt_window_center(NshWindow *window, int display) {
+    const auto screens = QGuiApplication::screens();
+    auto *screen = display >= 0 && display < screens.size() ? screens[display]
+                                                            : QGuiApplication::primaryScreen();
+    if (!screen)
+        return;
+    const auto area = screen->availableGeometry();
+    const auto size = window->window->size();
+    window->window->setGeometry(QRect(area.center() - QPoint(size.width() / 2, size.height() / 2),
+                                      size));
+}
+
 SurfaceMetrics nsh_qt_metrics(const NshSurface *surface) {
     return surface->metrics();
 }

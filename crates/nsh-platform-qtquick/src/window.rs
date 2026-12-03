@@ -6,10 +6,10 @@ use std::{collections::BTreeMap, ffi::c_void, ptr::NonNull};
 use nsh_core::{
     EventKind, EventPayload, NodeId,
     desktop::{
-        CloseReason, OpenWindow, WindowAttributes, WindowCloseCause, WindowEvent, WindowPlacement,
-        WindowPosition, WindowRequest, WindowState,
+        CloseReason, OpenWindow, TitleBarStyle, WindowAttributes, WindowCloseCause, WindowEvent,
+        WindowFrameStyle, WindowMode, WindowPlacement, WindowPosition, WindowRequest, WindowState,
     },
-    geometry::{Bounds, Point, point, px, size},
+    geometry::{Bounds, Edges, Point, Points, point, px, size},
 };
 use nsh_engine::EngineControl;
 
@@ -26,6 +26,10 @@ struct WindowHost {
     state: WindowState,
     /// Set when the app asked for the close, so Qt may accept it at once.
     close_accepted: bool,
+    /// The window that owns this one, if any.
+    parent: Option<NodeId>,
+    /// The area the app may draw its own title bar in.
+    title_bar: Edges<Points>,
 }
 
 /// The app's windows, keyed by their root node. GUI-thread owned.
@@ -101,6 +105,17 @@ impl Windows {
             return;
         };
         let raw = Window(raw);
+        let parent_handle = open
+            .parent
+            .and_then(|parent| self.hosts.get(&parent).map(|host| host.raw));
+        let attributes = open.options.attributes.clone();
+        let title_bar = title_bar_edges(&attributes, placement.mode);
+        let system_frame = attributes.frame.unwrap_or_default() != WindowFrameStyle::None
+            && attributes
+                .title_bar
+                .map(|bar| bar.style)
+                .unwrap_or_default()
+                != TitleBarStyle::Hidden;
         let mut state = WindowState::default();
         state.mode = placement.mode;
         state.visible = true;
@@ -115,9 +130,21 @@ impl Windows {
             placement,
             state,
             close_accepted: false,
+            parent: open.parent,
+            title_bar,
         };
         self.hosts.insert(id, host);
-        self.set_attributes(control, id, &open.options.attributes);
+        // SAFETY: GUI thread, both windows live until their roots go away.
+        unsafe {
+            bridge::nsh_qt_window_set_transient(
+                raw,
+                parent_handle,
+                open.options.modal && parent_handle.is_some(),
+            );
+            bridge::nsh_qt_window_set_frame(raw, system_frame);
+        }
+        self.set_attributes(control, id, &attributes);
+        report(control, id, WindowEvent::TitleBar(title_bar));
         control.set_root_size(id, root_size, nsh_core::EdgeInsets::default());
         report(
             control,
@@ -133,29 +160,54 @@ impl Windows {
         id: NodeId,
         diff: &WindowAttributes,
     ) {
-        let Some(host) = self.hosts.get_mut(&id) else {
-            return;
-        };
-        host.attributes.merge(diff);
-        if let Some(title) = diff.title.as_deref() {
-            // SAFETY: GUI thread, window live until the root is deleted.
-            unsafe { bridge::nsh_qt_window_set_title(host.raw, title.into()) };
-        }
-        if let Some(resizable) = diff.resizable {
-            // SAFETY: GUI thread, window live until the root is deleted.
-            unsafe { bridge::nsh_qt_window_set_resizable(host.raw, resizable) };
-        }
-        if diff.closable.is_some() || diff.close_on_press.is_some() {
-            // SAFETY: GUI thread, window live until the root is deleted.
-            unsafe {
-                bridge::nsh_qt_window_set_close_policy(
-                    host.raw,
-                    host.attributes.closable.unwrap_or(true),
-                    host.attributes.close_on_press.unwrap_or(true),
-                )
+        let (raw, title, resizable, policy, frame, bar) = {
+            let Some(host) = self.hosts.get_mut(&id) else {
+                return;
             };
+            host.attributes.merge(diff);
+            let bar = title_bar_edges(&host.attributes, host.placement.mode);
+            let bar_changed = bar != host.title_bar;
+            host.title_bar = bar;
+            (
+                host.raw,
+                diff.title.as_deref().map(str::to_owned),
+                diff.resizable,
+                (diff.closable.is_some() || diff.close_on_press.is_some()).then(|| {
+                    (
+                        host.attributes.closable.unwrap_or(true),
+                        host.attributes.close_on_press.unwrap_or(true),
+                    )
+                }),
+                diff.frame.map(|frame| {
+                    frame != WindowFrameStyle::None
+                        && host
+                            .attributes
+                            .title_bar
+                            .map(|bar| bar.style)
+                            .unwrap_or_default()
+                            != TitleBarStyle::Hidden
+                }),
+                bar_changed.then_some(bar),
+            )
+        };
+        // SAFETY: GUI thread, window live until the root is deleted.
+        unsafe {
+            if let Some(title) = &title {
+                bridge::nsh_qt_window_set_title(raw, title.as_str().into());
+            }
+            if let Some(resizable) = resizable {
+                bridge::nsh_qt_window_set_resizable(raw, resizable);
+            }
+            if let Some((closable, close_on_press)) = policy {
+                bridge::nsh_qt_window_set_close_policy(raw, closable, close_on_press);
+            }
+            if let Some(system_frame) = frame {
+                bridge::nsh_qt_window_set_frame(raw, system_frame);
+            }
         }
-        let _ = control;
+        if let Some(bar) = bar {
+            report(control, id, WindowEvent::TitleBar(bar));
+        }
     }
 
     /// Carries out a window request from the app.
@@ -164,6 +216,8 @@ impl Windows {
             log::debug!("window request {request:?} for a window that is not open: {id}");
             return;
         };
+        let mut closed_parent = false;
+        let mut bar_event = None;
         // SAFETY: Every call here is on the Qt GUI thread, while the window
         // is live; a request to close leaves it alive until its root goes.
         match request {
@@ -184,6 +238,11 @@ impl Windows {
             },
             WindowRequest::SetMode(mode) => {
                 host.placement.mode = *mode;
+                let bar = title_bar_edges(&host.attributes, *mode);
+                if bar != host.title_bar {
+                    host.title_bar = bar;
+                    bar_event = Some(bar);
+                }
                 unsafe { bridge::nsh_qt_window_set_mode(host.raw, *mode as u8) };
             }
             WindowRequest::SetBounds(frame) => {
@@ -219,6 +278,7 @@ impl Windows {
                 };
             }
             WindowRequest::Close => {
+                closed_parent = true;
                 host.close_accepted = true;
                 unsafe { bridge::nsh_qt_window_close(host.raw) };
                 report(
@@ -229,14 +289,51 @@ impl Windows {
                     },
                 );
             }
-            WindowRequest::Center { .. } | WindowRequest::RequestAttention { .. } => {
+            WindowRequest::Center { display } => {
+                let display = display
+                    .map(|display| i32::try_from(display.0).unwrap_or(i32::MAX))
+                    .unwrap_or(-1);
+                unsafe { bridge::nsh_qt_window_center(host.raw, display) };
+            }
+            WindowRequest::RequestAttention { .. } => {
                 log::debug!("window request {request:?} is not supported by Qt Quick yet");
             }
+        }
+        if let Some(bar) = bar_event {
+            report(control, id, WindowEvent::TitleBar(bar));
+        }
+        if closed_parent {
+            self.close_descendants(control, id);
+        }
+    }
+
+    /// Closes the windows this one owns, as their parent closing does.
+    pub(crate) fn close_descendants(&mut self, control: &EngineControl, parent: NodeId) {
+        let children: Vec<_> = self
+            .hosts
+            .iter_mut()
+            .filter(|(_, host)| host.parent == Some(parent))
+            .map(|(&id, host)| {
+                host.close_accepted = true;
+                (id, host.raw)
+            })
+            .collect();
+        for (id, raw) in children {
+            // SAFETY: GUI thread, windows live until their roots go away.
+            unsafe { bridge::nsh_qt_window_close(raw) };
+            report(
+                control,
+                id,
+                WindowEvent::Closed {
+                    cause: WindowCloseCause::ParentClose,
+                },
+            );
         }
     }
 
     /// The root went away: close its window with it.
-    pub(crate) fn remove(&mut self, id: NodeId) {
+    pub(crate) fn remove(&mut self, control: &EngineControl, id: NodeId) {
+        self.close_descendants(control, id);
         if let Some(host) = self.hosts.remove(&id) {
             // SAFETY: GUI thread, after the engine stopped touching the root.
             unsafe { bridge::nsh_qt_window_delete(host.raw) };
@@ -255,6 +352,36 @@ fn hidden_state(host: &WindowHost) -> WindowState {
     let mut state = host.state;
     state.visible = false;
     state
+}
+
+/// The area the app may draw its own title bar in. Qt draws no native
+/// controls in a frameless window, so only the top strip is reserved on
+/// non-macOS platforms; on macOS the traffic lights live at its left.
+fn title_bar_edges(attributes: &WindowAttributes, mode: WindowMode) -> Edges<Points> {
+    if mode == WindowMode::FullScreen
+        || attributes
+            .title_bar
+            .map(|bar| bar.style)
+            .unwrap_or_default()
+            != TitleBarStyle::Hidden
+    {
+        return Edges::all(Points(0.0));
+    }
+    let top = attributes
+        .title_bar
+        .and_then(|bar| bar.height)
+        .unwrap_or(px(46.0));
+    let controls = if cfg!(target_os = "macos") {
+        px(72.0)
+    } else {
+        Points(0.0)
+    };
+    Edges {
+        top,
+        right: controls,
+        bottom: Points(0.0),
+        left: controls,
+    }
 }
 
 fn report(control: &EngineControl, id: NodeId, event: WindowEvent) {
@@ -346,6 +473,15 @@ pub(crate) extern "C" fn closed(context: *mut c_void, id: NodeId, reason: u8) {
         });
     });
     if let Some(event) = event {
+        let closes = matches!(
+            event,
+            WindowEvent::Closed {
+                cause: WindowCloseCause::ClosePress,
+            }
+        );
         report(&control, id, event);
+        if closes {
+            cx.with_windows(|windows| windows.close_descendants(&control, id));
+        }
     }
 }

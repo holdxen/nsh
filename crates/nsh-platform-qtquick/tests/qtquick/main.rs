@@ -8,6 +8,7 @@ use std::{
 
 use nsh_core::{
     PressEvent, ResizeMode,
+    desktop::{TitleBarStyle, WindowAttributes, WindowFrameStyle},
     element::{ImageSrc, Root, desktop::window},
     geometry::{DevicePixels, Size, deg, percentage},
     prelude::*,
@@ -65,6 +66,40 @@ fn TwoWindows() -> impl IntoElement {
             window()
                 .id("second")
                 .open(true)
+                .content(|| view().flex_1().bg(rgb(PRESSED_ONCE))),
+        )
+}
+
+#[component]
+fn HiddenBarWindow() -> impl IntoElement {
+    let mut bar = nsh_core::desktop::TitleBarOptions::default();
+    bar.style = TitleBarStyle::Hidden;
+    bar.height = Some(px(46.0));
+    let mut attributes = WindowAttributes::default();
+    attributes.title_bar = Some(bar);
+    attributes.frame = Some(WindowFrameStyle::None);
+    window()
+        .id("bar")
+        .open(true)
+        .attributes(attributes)
+        .content(|| view().flex_1().bg(rgb(INITIAL)))
+}
+
+#[component]
+fn ModalWindows() -> impl IntoElement {
+    view()
+        .child(
+            window()
+                .id("parent")
+                .open(true)
+                .content(|| view().flex_1().bg(rgb(INITIAL))),
+        )
+        .child(
+            window()
+                .id("child")
+                .open(true)
+                .parent("parent")
+                .modal(true)
                 .content(|| view().flex_1().bg(rgb(PRESSED_ONCE))),
         )
 }
@@ -392,6 +427,9 @@ unsafe extern "C" {
     ) -> bool;
     fn nsh_qt_test_app_window(index: i32) -> *mut c_void;
     fn nsh_qt_test_window_resize(window: NonNull<c_void>, width: i32, height: i32);
+    fn nsh_qt_test_window_frameless(window: NonNull<c_void>) -> bool;
+    fn nsh_qt_test_window_transient(window: NonNull<c_void>) -> *mut c_void;
+    fn nsh_qt_test_window_modal(window: NonNull<c_void>) -> bool;
     fn nsh_qt_test_window_close(window: NonNull<c_void>);
     fn nsh_qt_test_window_visible(window: NonNull<c_void>) -> bool;
     fn nsh_qt_test_click(window: NonNull<c_void>, x: i32, y: i32);
@@ -546,6 +584,36 @@ fn app_windows_are_independent(parent: NonNull<c_void>) {
     unsafe { nsh_qt_test_window_close(first) };
     assert!(!unsafe { nsh_qt_test_window_visible(first) });
     color(second, 230, 110, PRESSED_ONCE);
+}
+
+fn a_hidden_title_bar_uses_a_frameless_window(parent_item: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The test host lends a live QQuickItem as the parent.
+    unsafe { app.set_parent_item(Some(parent_item)) };
+    app.load(EngineConfig::new(Root::of::<HiddenBarWindow>()))
+        .unwrap();
+    let bar = NonNull::new(unsafe { nsh_qt_test_app_window(0) }).expect("the title-bar window");
+    // SAFETY: The Qt window is live for this test's duration.
+    assert!(unsafe { nsh_qt_test_window_frameless(bar) });
+    assert!(unsafe { nsh_qt_test_color(bar, 20, 20, INITIAL) });
+}
+
+fn child_windows_follow_their_parent(parent_item: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The test host lends a live QQuickItem as the parent.
+    unsafe { app.set_parent_item(Some(parent_item)) };
+    app.load(EngineConfig::new(Root::of::<ModalWindows>()))
+        .unwrap();
+    let owner = NonNull::new(unsafe { nsh_qt_test_app_window(0) }).expect("the parent window");
+    let child = NonNull::new(unsafe { nsh_qt_test_app_window(1) }).expect("the child window");
+    // SAFETY: Both Qt windows are live for this test's duration.
+    unsafe {
+        assert!(nsh_qt_test_window_transient(child) == owner.as_ptr());
+        assert!(nsh_qt_test_window_modal(child));
+        assert!(!nsh_qt_test_window_modal(owner));
+        nsh_qt_test_window_close(owner);
+    }
+    assert!(!unsafe { nsh_qt_test_window_visible(child) });
 }
 
 fn embedded_apps_share_a_window(
@@ -744,6 +812,8 @@ extern "C" fn test(
     let result = panic::catch_unwind(|| {
         an_app_window_fills_the_surface(window, left);
         app_windows_are_independent(left);
+        child_windows_follow_their_parent(left);
+        a_hidden_title_bar_uses_a_frameless_window(left);
         embedded_apps_share_a_window(window, left, right);
         gradient_backgrounds(window, left);
         keys_reach_the_focused_view(window, left);

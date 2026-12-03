@@ -171,7 +171,7 @@ impl Mounter {
                 MountItem::Delete { id } => {
                     *self.interaction(*id) = Interaction::default();
                     self.windows.retain(|window| window != id);
-                    session.with_windows(|windows| windows.remove(*id));
+                    session.with_windows(|windows| windows.remove(control, *id));
                     MountOp::new(Kind::Delete, *id)
                 }
                 MountItem::Frame { id, frame } => {

@@ -160,6 +160,10 @@ void nsh_qt_window_set_close_policy(NshWindow *, bool closable, bool close_on_pr
 void nsh_qt_window_set_bounds(NshWindow *, Rect frame);
 void nsh_qt_window_set_content_size(NshWindow *, float width, float height);
 void nsh_qt_window_set_resizable(NshWindow *, bool resizable);
+void nsh_qt_window_set_transient(NshWindow *, NshWindow *parent, bool modal);
+void nsh_qt_window_set_frame(NshWindow *, bool systemFrame);
+// `display` indexes QGuiApplication::screens(); negative is the primary one.
+void nsh_qt_window_center(NshWindow *, int display);
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);
 void post_to_main_thread(NshSurface *, void *task, void (*call)(void *, void *), void (*drop)(void *));

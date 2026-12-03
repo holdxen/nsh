@@ -421,6 +421,9 @@ unsafe extern "C" {
     pub(crate) fn nsh_qt_window_set_bounds(window: Window, frame: Rect);
     pub(crate) fn nsh_qt_window_set_content_size(window: Window, width: f32, height: f32);
     pub(crate) fn nsh_qt_window_set_resizable(window: Window, resizable: bool);
+    pub(crate) fn nsh_qt_window_set_transient(window: Window, parent: Option<Window>, modal: bool);
+    pub(crate) fn nsh_qt_window_set_frame(window: Window, system_frame: bool);
+    pub(crate) fn nsh_qt_window_center(window: Window, display: i32);
     fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
     fn nsh_qt_clear(surface: Surface);
     fn post_to_main_thread(
