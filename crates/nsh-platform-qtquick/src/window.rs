@@ -382,20 +382,18 @@ fn title_bar_edges(attributes: &WindowAttributes, mode: WindowMode) -> Edges<Poi
     {
         return Edges::all(Points(0.0));
     }
-    let top = attributes
-        .title_bar
-        .and_then(|bar| bar.height)
-        .unwrap_or(px(46.0));
+    let bar = attributes.title_bar.unwrap_or_default();
     let controls = if cfg!(target_os = "macos") {
         px(72.0)
     } else {
         Points(0.0)
     };
+    let offset = bar.controls_offset.unwrap_or_default();
     Edges {
-        top,
+        top: bar.height.unwrap_or(px(46.0)).max(offset.y + px(20.0)),
         right: controls,
         bottom: Points(0.0),
-        left: controls,
+        left: offset.x + controls,
     }
 }
 
@@ -498,5 +496,42 @@ pub(crate) extern "C" fn closed(context: *mut c_void, id: NodeId, reason: u8) {
         if closes {
             cx.with_windows(|windows| windows.close_descendants(&control, id));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_title_bar_reports_its_area() {
+        let mut attributes = WindowAttributes::default();
+        assert_eq!(
+            title_bar_edges(&attributes, WindowMode::Normal),
+            Edges::all(Points(0.0))
+        );
+
+        let mut bar = nsh_core::desktop::TitleBarOptions::default();
+        bar.style = TitleBarStyle::Hidden;
+        bar.height = Some(px(46.0));
+        bar.controls_offset = Some(Point::new(px(18.0), px(8.0)));
+        attributes.title_bar = Some(bar);
+
+        let edges = title_bar_edges(&attributes, WindowMode::Normal);
+        assert_eq!(edges.top, px(46.0));
+        assert_eq!(
+            edges.left,
+            px(18.0)
+                + if cfg!(target_os = "macos") {
+                    px(72.0)
+                } else {
+                    Points(0.0)
+                }
+        );
+        assert_eq!(edges.bottom, Points(0.0));
+        assert_eq!(
+            title_bar_edges(&attributes, WindowMode::FullScreen),
+            Edges::all(Points(0.0))
+        );
     }
 }

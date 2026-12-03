@@ -416,6 +416,22 @@ impl Session {
     }
 
     #[cfg(feature = "dev")]
+    pub(crate) fn set_dark(&self, dark: bool) -> Result<(), String> {
+        let Some(control) = self.control() else {
+            return Err("the app's engine is not running".into());
+        };
+        let mut env = self.environment.get();
+        env.color_scheme = if dark {
+            nsh_core::platform::ColorScheme::Dark
+        } else {
+            nsh_core::platform::ColorScheme::Light
+        };
+        self.environment.set(env);
+        control.set_environment(env);
+        Ok(())
+    }
+
+    #[cfg(feature = "dev")]
     pub(crate) fn close_window(&self, root: nsh_core::NodeId) -> Result<(), String> {
         let Some(control) = self.control() else {
             return Err("the app's engine is not running".into());

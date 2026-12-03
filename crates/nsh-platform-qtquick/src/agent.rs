@@ -243,8 +243,7 @@ impl Native for QtNative {
     }
 
     fn set_dark(&self, dark: bool) -> Result<(), String> {
-        let _ = dark;
-        Err("Qt Quick follows the system's appearance".into())
+        self.on_main(move |session| session.set_dark(dark))?
     }
 
     fn quit(&self) {
