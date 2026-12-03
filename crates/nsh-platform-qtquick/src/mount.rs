@@ -34,6 +34,7 @@ struct Interaction {
     input: bool,
     key_capture: nsh_core::KeyCapture,
     parent: NodeId,
+    origin: nsh_core::Point<nsh_core::Points>,
     size: Size<Points>,
     gradients: Option<Arc<Effects>>,
     image: crate::image::ImageState,
@@ -129,6 +130,66 @@ impl Mounter {
         item.key_capture.captures_key(Some(&stroke))
     }
 
+    /// Scrolls the ancestors so `id` is in view after a keyboard focus move.
+    pub(crate) fn reveal_focus(&mut self, id: NodeId, session: &Session) {
+        let mut at = id;
+        let mut offset = point(Points(0.0), Points(0.0));
+        let len = self.interaction(id).size;
+        let mut guard = 0;
+        while at != nsh_core::ROOT_ID && guard < 256 {
+            guard += 1;
+            let item = &self.interactions[at as usize];
+            offset += item.origin;
+            let parent = item.parent;
+            let scroll = item.scroll.clone();
+            let size = item.size;
+            let events = item.events;
+            if let Some(view) = scroll {
+                let horizontal = view.state.borrow().horizontal;
+                let (start, along) = if horizontal {
+                    (offset.x, len.width)
+                } else {
+                    (offset.y, len.height)
+                };
+                let host = Host {
+                    id: at,
+                    size,
+                    view: &view,
+                    events,
+                    session,
+                };
+                let dim = if horizontal { size.width } else { size.height };
+                let delta = if start < Points(0.0) {
+                    start
+                } else if start + along > dim {
+                    start + along - dim
+                } else {
+                    Points(0.0)
+                };
+                if delta != Points(0.0) {
+                    scroll::by(
+                        &host,
+                        if horizontal { delta.0 } else { 0.0 },
+                        if horizontal { 0.0 } else { delta.0 },
+                    );
+                }
+                if horizontal {
+                    offset.x += delta;
+                } else {
+                    offset.y += delta;
+                }
+                self.move_children(at);
+            }
+            if parent == 0 {
+                break;
+            }
+            at = parent;
+        }
+        if let Some(surface) = session.surface() {
+            self.flush_moved(surface);
+        }
+    }
+
     /// The next (or previous) Tab stop, wrapping around.
     pub(crate) fn focus_next(&self, backward: bool) -> Option<NodeId> {
         let scope = self
@@ -171,6 +232,36 @@ impl Mounter {
         }
         item.children = children;
         self.moved.push((id, children.0, children.1));
+    }
+
+    /// Picks up offsets changed by a core scroll animation.
+    pub(crate) fn sync_scrolls(&mut self) {
+        for id in 0..self.interactions.len() {
+            if self.interactions[id].scroll.is_some() {
+                self.move_children(id as NodeId);
+            }
+        }
+    }
+
+    /// Sends the pending child offsets to Qt.
+    pub(crate) fn flush_moved(&mut self, surface: Surface) {
+        if self.moved.is_empty() {
+            return;
+        }
+        let ops: Vec<_> = self
+            .moved
+            .drain(..)
+            .map(|(id, dx, dy)| MountOp {
+                rect: Rect {
+                    x: dx,
+                    y: dy,
+                    width: 0.0,
+                    height: 0.0,
+                },
+                ..MountOp::new(Kind::Scroll, id)
+            })
+            .collect();
+        surface.apply(&ops, &[], &[], &[], &[]);
     }
 
     fn interaction(&mut self, id: NodeId) -> &mut Interaction {
@@ -302,6 +393,7 @@ impl Mounter {
                         continue;
                     }
                     let scale = self.scale;
+                    self.interaction(*id).origin = frame.origin;
                     let size_changed = self.interaction(*id).size != frame.size;
                     self.interaction(*id).size = frame.size;
                     if size_changed && self.interaction(*id).gradients.is_some() {
@@ -590,6 +682,17 @@ impl Mounter {
                 _ => continue,
             };
             self.ops.push(op);
+        }
+        for (id, dx, dy) in self.moved.drain(..) {
+            self.ops.push(MountOp {
+                rect: Rect {
+                    x: dx,
+                    y: dy,
+                    width: 0.0,
+                    height: 0.0,
+                },
+                ..MountOp::new(Kind::Scroll, id)
+            });
         }
         let cancelled = !self.ops.is_empty()
             && surface.apply(

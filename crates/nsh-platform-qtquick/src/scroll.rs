@@ -96,13 +96,21 @@ impl ScrollHost for Host<'_> {
 
     fn relayout(&self) {}
 
-    fn redraw(&self) {}
+    fn redraw(&self) {
+        if let Some(surface) = self.session.surface() {
+            surface.request_frame();
+        }
+    }
 
     fn attached(&self) -> bool {
         true
     }
 
-    fn start_ticking(&self) {}
+    fn start_ticking(&self) {
+        if let Some(surface) = self.session.surface() {
+            surface.request_frame();
+        }
+    }
 
     fn dark(&self) -> bool {
         false

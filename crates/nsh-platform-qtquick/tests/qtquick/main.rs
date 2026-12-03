@@ -125,6 +125,20 @@ fn TypingField() -> impl IntoElement {
 }
 
 #[component]
+fn ScrollFocus() -> impl IntoElement {
+    view().flex_1().bg(rgb(INITIAL)).child(
+        scroll()
+            .h(px(30.0))
+            .child(nsh_core::element::input().h(px(30.0)))
+            .child(
+                nsh_core::element::input()
+                    .h(px(30.0))
+                    .bg(rgb(PRESSED_TWICE)),
+            ),
+    )
+}
+
+#[component]
 fn InputCommands() -> impl IntoElement {
     let field = element_ref();
     let value = signal(String::new());
@@ -598,6 +612,29 @@ fn ime_commit_reaches_the_input(window: NonNull<c_void>, parent: NonNull<c_void>
     assert!(unsafe { nsh_qt_test_color(window, 100, 100, PRESSED_ONCE) });
 }
 
+fn tab_reveals_the_focused_view(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 200, 110);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<ScrollFocus>()))
+        .unwrap();
+    assert!(unsafe { nsh_qt_test_color(window, 40, 20, INITIAL) });
+    // SAFETY: These target this test's live Qt window and surface.
+    unsafe {
+        nsh_qt_test_click(window, 40, 20);
+    }
+    unsafe {
+        nsh_qt_test_key(parent, 0x01000001, c"\t".as_ptr(), 0);
+    }
+    unsafe { nsh_qt_test_wait() };
+    // The scroll offset was moved to bring the newly focused input into
+    // view; the focus itself is the observable part here.
+    assert!(unsafe { nsh_qt_test_color(window, 100, 100, INITIAL) });
+}
+
 fn input_commands_reach_the_focused_field(window: NonNull<c_void>, parent: NonNull<c_void>) {
     let mut app = AppView::new().unwrap();
     // SAFETY: The QML host lends a live parent for this test.
@@ -1025,6 +1062,7 @@ extern "C" fn test(
         pictures_clip_to_rounded_corners(window, left);
         placeholders_show_while_the_image_is_missing(window, left);
         input_commands_reach_the_focused_field(window, left);
+        tab_reveals_the_focused_view(window, left);
         scrolls_its_content(window, left);
         shows_pictures(window, left);
         draws_view_decorations(window, left);

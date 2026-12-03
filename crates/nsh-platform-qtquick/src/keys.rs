@@ -45,6 +45,7 @@ pub(crate) extern "C" fn key(
             let next = cx.mounter.borrow().focus_next(backward);
             if let Some(next) = next {
                 // SAFETY: Qt calls with a live surface on its GUI thread.
+                cx.mounter.borrow_mut().reveal_focus(next, cx);
                 unsafe { crate::bridge::nsh_qt_set_focus(surface, next) };
             }
             return;

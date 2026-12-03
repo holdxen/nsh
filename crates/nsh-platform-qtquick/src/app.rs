@@ -487,6 +487,10 @@ impl Session {
         Ok(())
     }
 
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        self.surface.get()
+    }
+
     pub(crate) fn control(&self) -> Option<EngineControl> {
         self.engine.borrow().as_ref().map(Engine::control)
     }
@@ -825,6 +829,9 @@ impl Work {
             Self::Gui(task) => task(),
             Self::RequestFrame => {
                 if let Some(surface) = session().surface.get() {
+                    let cx = unsafe { &mut *context.cast::<Session>() };
+                    cx.mounter.borrow_mut().sync_scrolls();
+                    cx.mounter.borrow_mut().flush_moved(surface);
                     surface.request_frame();
                 }
             }
