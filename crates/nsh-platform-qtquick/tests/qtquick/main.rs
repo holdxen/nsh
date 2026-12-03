@@ -125,6 +125,41 @@ fn TypingField() -> impl IntoElement {
 }
 
 #[component]
+fn InputCommands() -> impl IntoElement {
+    let field = element_ref();
+    let value = signal(String::new());
+    view()
+        .flex_1()
+        .bg(move || match value.get().as_str() {
+            "X" => rgb(PRESSED_ONCE),
+            "Y" => rgb(PRESSED_TWICE),
+            _ => rgb(INITIAL),
+        })
+        .child(
+            nsh_core::element::input()
+                .element_ref(&field)
+                .h(px(48.0))
+                .value(move || value.get())
+                .on_change(move |text: &str| value.set(text.to_owned())),
+        )
+        .child(
+            view()
+                .h(px(16.0))
+                .on_press(move || field.insert_text("X"))
+                .child(text("insert")),
+        )
+        .child(
+            view()
+                .h(px(16.0))
+                .on_press(move || {
+                    field.select_all();
+                    field.focus();
+                })
+                .child(text("select")),
+        )
+}
+
+#[component]
 fn PlaceholderPicture() -> impl IntoElement {
     view().flex_1().bg(rgb(0xffffff)).child(
         image("asset:/missing.png")
@@ -497,6 +532,7 @@ unsafe extern "C" {
     fn nsh_qt_test_wheel(parent: NonNull<c_void>, x: i32, y: i32, angle_x: i32, angle_y: i32);
     fn nsh_qt_test_key(parent: NonNull<c_void>, key: i32, text: *const c_char, modifiers: i32);
     fn nsh_qt_test_focused(parent: NonNull<c_void>) -> u32;
+    fn nsh_qt_test_wait();
     fn nsh_qt_test_compose(parent: NonNull<c_void>, preedit: *const c_char, commit: *const c_char);
 }
 
@@ -560,6 +596,33 @@ fn ime_commit_reaches_the_input(window: NonNull<c_void>, parent: NonNull<c_void>
         nsh_qt_test_compose(parent, c"x".as_ptr(), c"Hi".as_ptr());
     }
     assert!(unsafe { nsh_qt_test_color(window, 100, 100, PRESSED_ONCE) });
+}
+
+fn input_commands_reach_the_focused_field(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 200, 110);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<InputCommands>()))
+        .unwrap();
+    let pixel = |color| assert!(unsafe { nsh_qt_test_color(window, 100, 100, color) });
+    pixel(INITIAL);
+    // SAFETY: These target this test's live Qt window and surface.
+    unsafe {
+        nsh_qt_test_click(window, 40, 20);
+        nsh_qt_test_click(window, 40, 68);
+    }
+    pixel(PRESSED_ONCE);
+    unsafe {
+        nsh_qt_test_click(window, 40, 84);
+    }
+    unsafe { nsh_qt_test_wait() };
+    unsafe {
+        nsh_qt_test_key(parent, i32::from(b'Y'), c"Y".as_ptr(), 0);
+    }
+    pixel(PRESSED_TWICE);
 }
 
 fn placeholders_show_while_the_image_is_missing(window: NonNull<c_void>, parent: NonNull<c_void>) {
@@ -961,6 +1024,7 @@ extern "C" fn test(
         ime_commit_reaches_the_input(window, left);
         pictures_clip_to_rounded_corners(window, left);
         placeholders_show_while_the_image_is_missing(window, left);
+        input_commands_reach_the_focused_field(window, left);
         scrolls_its_content(window, left);
         shows_pictures(window, left);
         draws_view_decorations(window, left);

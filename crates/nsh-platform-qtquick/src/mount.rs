@@ -14,7 +14,7 @@ use nsh_core::{
 use nsh_engine::EngineControl;
 
 use crate::{
-    app::Session,
+    app::{Session, Work},
     bridge::{
         self, Decoration, GradientLayer, GradientStop, Hit, MountKind as Kind, MountOp,
         PointerEvent, Rect, Surface, Transform, VisualStyle,
@@ -163,12 +163,29 @@ impl Mounter {
         match command {
             Command::Focus => {
                 if let Some(node) = self.focus_stop(id) {
-                    unsafe { bridge::nsh_qt_set_focus(surface, node) };
+                    surface.post(Work::Gui(Box::new(move || unsafe {
+                        bridge::nsh_qt_set_focus(surface, node)
+                    })));
                 }
                 return;
             }
             Command::Blur => {
-                unsafe { bridge::nsh_qt_set_focus(surface, 0) };
+                surface.post(Work::Gui(Box::new(move || unsafe {
+                    bridge::nsh_qt_set_focus(surface, 0)
+                })));
+                return;
+            }
+            Command::SelectAll => {
+                surface.post(Work::Gui(Box::new(move || unsafe {
+                    bridge::nsh_qt_input_select_all(surface, id)
+                })));
+                return;
+            }
+            Command::InsertText(text) => {
+                let text = text.clone();
+                surface.post(Work::Gui(Box::new(move || unsafe {
+                    bridge::nsh_qt_input_insert_text(surface, id, text.as_str().into())
+                })));
                 return;
             }
             _ => {}

@@ -79,6 +79,8 @@ public:
     void setContent(Rect content);
     void edit(NshSurface &surface, int key, const QString &text);
     void compose(NshSurface &surface, const QString &preedit, const QString &commit);
+    void selectAll(NshSurface &surface);
+    void insert(NshSurface &surface, const QString &text);
     void click(NshSurface &surface, QPointF local);
     QRectF cursorRect() const;
     std::uint32_t maxLength() const { return maxLength_; }

@@ -425,6 +425,16 @@ public:
             callbacks.input_submit(context, this, item->id, text, count);
     }
 
+    void inputSelectAll(std::uint32_t id) {
+        if (auto *input = dynamic_cast<NshInputItem *>(node(id)))
+            input->selectAll(*this);
+    }
+
+    void inputInsertText(std::uint32_t id, const QString &text) {
+        if (auto *input = dynamic_cast<NshInputItem *>(node(id)))
+            input->insert(*this, text);
+    }
+
     void inputFocus(NshInputItem *item, bool focused) {
         if (callbacks.input_focus)
             callbacks.input_focus(context, this, item ? item->id : 0, focused);
@@ -743,6 +753,18 @@ void NshInputItem::report(NshSurface &surface, std::uint8_t reason) {
 QRectF NshInputItem::cursorRect() const {
     const Rect rect = caretRect();
     return QRectF(rect.x, rect.y, rect.width, rect.height);
+}
+
+void NshInputItem::selectAll(NshSurface &surface) {
+    if (text.isEmpty())
+        return;
+    anchor = 0;
+    caret = text.size();
+    report(surface, 2);
+}
+
+void NshInputItem::insert(NshSurface &surface, const QString &value) {
+    edit(surface, 0, value);
 }
 
 void NshInputItem::compose(NshSurface &surface, const QString &preedit, const QString &commit) {
@@ -1148,6 +1170,18 @@ void nsh_qt_input_value(NshSurface *surface, std::uint32_t id, Bytes text, std::
     auto *item = surface ? surface->nodeFor(id) : nullptr;
     if (auto *input = dynamic_cast<NshInputItem *>(item))
         input->setValue(text, count);
+}
+
+void nsh_qt_input_select_all(NshSurface *surface, std::uint32_t id) {
+    if (surface)
+        surface->inputSelectAll(id);
+}
+
+void nsh_qt_input_insert_text(NshSurface *surface, std::uint32_t id, Bytes text) {
+    if (surface)
+        surface->inputInsertText(
+            id,
+            QString::fromUtf8(reinterpret_cast<const char *>(text.data), int(text.len)));
 }
 
 void nsh_qt_input_content(NshSurface *surface, std::uint32_t id, Rect content) {

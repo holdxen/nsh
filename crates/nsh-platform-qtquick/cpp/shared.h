@@ -203,6 +203,8 @@ void nsh_qt_set_focus(NshSurface *, std::uint32_t id);
 std::uint32_t nsh_qt_focused(const NshSurface *);
 void nsh_qt_input_value(NshSurface *, std::uint32_t id, Bytes text, std::uint32_t count);
 void nsh_qt_input_content(NshSurface *, std::uint32_t id, Rect content);
+void nsh_qt_input_select_all(NshSurface *, std::uint32_t id);
+void nsh_qt_input_insert_text(NshSurface *, std::uint32_t id, Bytes text);
 // GTK sets Gtk::Settings from the app's appearance; Qt's equivalent is the
 // process-wide style hint, so hosted controls and dialogs match the app.
 void nsh_qt_set_color_scheme(bool dark);
