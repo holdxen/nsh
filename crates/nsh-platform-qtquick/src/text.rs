@@ -1,5 +1,5 @@
-//! Qt lays out and rasterizes text on the engine thread. Mount batches
-//! share immutable pixels with the scene graph.
+//! Qt shapes text on the engine thread. Mount batches carry positioned
+//! glyphs and shared immutable tiles to the scene graph.
 
 use std::{
     ptr::NonNull,
@@ -13,10 +13,29 @@ use nsh_core::{
     AttributedText, FamilyName, Points, Size, TextAlign, TextEngine, TextLayout, font_families,
 };
 
-use crate::bridge::{self, Paragraph, PreparedText, TextImage, TextMeasure, TextRun};
+use crate::bridge::{self, GlyphCache, Paragraph, PreparedText, TextMeasure, TextPaint, TextRun};
 
 pub(crate) struct QtTextEngine {
-    pub(crate) scale: Arc<AtomicU32>,
+    scale: Arc<AtomicU32>,
+    cache: NonNull<GlyphCache>,
+}
+
+impl QtTextEngine {
+    pub(crate) fn new(scale: Arc<AtomicU32>) -> Self {
+        // SAFETY: This constructor creates a cache owned by this engine thread.
+        let cache = unsafe { bridge::nsh_qt_new_glyph_cache() };
+        Self {
+            scale,
+            cache: NonNull::new(cache).expect("Qt did not allocate a glyph cache"),
+        }
+    }
+}
+
+impl Drop for QtTextEngine {
+    fn drop(&mut self) {
+        // SAFETY: The engine owns the cache and drops it on the same thread.
+        unsafe { bridge::nsh_qt_drop_glyph_cache(self.cache) };
+    }
 }
 
 pub(crate) struct Prepared(NonNull<PreparedText>);
@@ -36,24 +55,24 @@ impl Drop for Prepared {
     }
 }
 
-pub(crate) struct Raster(NonNull<TextImage>);
+pub(crate) struct Paint(NonNull<TextPaint>);
 
-// SAFETY: The image is immutable after layout. Its QImage pixels are
-// implicitly shared across threads and Rust releases its ownership once.
-unsafe impl Send for Raster {}
-// SAFETY: The GUI only takes a const copy of the shared QImage.
-unsafe impl Sync for Raster {}
+// SAFETY: The layout contains immutable, shared Qt image tiles and positions.
+// The Qt text and font engines stay on the typesetting thread.
+unsafe impl Send for Paint {}
+// SAFETY: The GUI only reads the immutable layout to retain a shared reference.
+unsafe impl Sync for Paint {}
 
-impl Raster {
-    pub(crate) fn as_ptr(&self) -> *const TextImage {
+impl Paint {
+    pub(crate) fn as_ptr(&self) -> *const TextPaint {
         self.0.as_ptr()
     }
 }
 
-impl Drop for Raster {
+impl Drop for Paint {
     fn drop(&mut self) {
-        // SAFETY: This wrapper is the sole owner of the native image record.
-        unsafe { bridge::nsh_qt_drop_text_image(self.0) };
+        // SAFETY: This wrapper is the sole owner of the native paint record.
+        unsafe { bridge::nsh_qt_drop_text_paint(self.0) };
     }
 }
 
@@ -136,16 +155,17 @@ impl TextEngine for QtTextEngine {
 
     fn layout(&self, prepared: &Prepared, size: Size<Points>) -> TextLayout {
         // SAFETY: The prepared layout stays on this thread. Qt transfers
-        // ownership of the finished image to the returned wrapper.
-        let image = unsafe {
+        // ownership of the immutable paint record to the returned wrapper.
+        let paint = unsafe {
             bridge::nsh_qt_layout_text(
                 prepared.0,
+                self.cache,
                 size.width.0,
                 f32::from_bits(self.scale.load(Ordering::Relaxed)),
             )
         };
-        TextLayout(Arc::new(Raster(
-            NonNull::new(image).expect("Qt did not allocate a text image"),
+        TextLayout(Arc::new(Paint(
+            NonNull::new(paint).expect("Qt did not allocate a paint record"),
         )))
     }
 }

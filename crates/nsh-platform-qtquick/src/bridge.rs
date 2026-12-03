@@ -66,7 +66,7 @@ pub(crate) struct MountOp {
     pub(crate) rect: Rect,
     pub(crate) radius: f32,
     pub(crate) opacity: f32,
-    pub(crate) image: *const TextImage,
+    pub(crate) paint: *const TextPaint,
 }
 
 impl MountOp {
@@ -81,7 +81,7 @@ impl MountOp {
             rect: Rect::default(),
             radius: 0.0,
             opacity: 1.0,
-            image: std::ptr::null(),
+            paint: std::ptr::null(),
         }
     }
 }
@@ -187,7 +187,7 @@ impl Surface {
     }
 
     pub(crate) fn apply(self, ops: &[MountOp]) -> bool {
-        // SAFETY: This is called on the GUI thread. `ops` and the text images
+        // SAFETY: This is called on the GUI thread. `ops` and the text paint records
         // it points at stay alive throughout the synchronous call.
         unsafe { nsh_qt_apply(self, ops.as_ptr(), ops.len()) }
     }
@@ -215,12 +215,17 @@ extern "C" fn drop_work(task: *mut c_void) {
 }
 
 #[repr(C)]
+pub(crate) struct GlyphCache {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
 pub(crate) struct PreparedText {
     _private: [u8; 0],
 }
 
 #[repr(C)]
-pub(crate) struct TextImage {
+pub(crate) struct TextPaint {
     _private: [u8; 0],
 }
 
@@ -253,10 +258,13 @@ unsafe extern "C" {
     pub(crate) fn nsh_qt_prepare_text(paragraph: &Paragraph) -> *mut PreparedText;
     pub(crate) fn nsh_qt_drop_text(prepared: NonNull<PreparedText>);
     pub(crate) fn nsh_qt_measure_text(prepared: NonNull<PreparedText>, width: f32) -> TextMeasure;
+    pub(crate) fn nsh_qt_new_glyph_cache() -> *mut GlyphCache;
+    pub(crate) fn nsh_qt_drop_glyph_cache(cache: NonNull<GlyphCache>);
     pub(crate) fn nsh_qt_layout_text(
         prepared: NonNull<PreparedText>,
+        cache: NonNull<GlyphCache>,
         width: f32,
         scale: f32,
-    ) -> *mut TextImage;
-    pub(crate) fn nsh_qt_drop_text_image(image: NonNull<TextImage>);
+    ) -> *mut TextPaint;
+    pub(crate) fn nsh_qt_drop_text_paint(paint: NonNull<TextPaint>);
 }

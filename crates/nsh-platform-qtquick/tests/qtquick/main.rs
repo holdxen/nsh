@@ -10,6 +10,8 @@ const HOST: u32 = 0x101010;
 const INITIAL: u32 = 0x175d73;
 const PRESSED_ONCE: u32 = 0xc84d2d;
 const PRESSED_TWICE: u32 = 0x4f8021;
+const TEXT_RED: u32 = 0xa01440;
+const COLOR_GLYPH: u32 = u32::MAX;
 
 #[component]
 fn Counter() -> impl IntoElement {
@@ -31,6 +33,32 @@ fn config() -> EngineConfig {
     EngineConfig::new(Root::of::<Counter>())
 }
 
+#[component]
+fn MixedText() -> impl IntoElement {
+    view()
+        .flex_1()
+        .p(px(8.0))
+        .bg(rgb(0xffffff))
+        .child(
+            text("NSH ")
+                .text_size(px(28.0))
+                .text_color(rgb(0))
+                .child(text("中文").text_color(rgb(TEXT_RED)))
+                .child(" العربية"),
+        )
+        .child(text("🌈").text_size(px(30.0)).text_color(rgb(0)))
+}
+
+#[component]
+fn WideText() -> impl IntoElement {
+    view().flex_1().bg(rgb(0xffffff)).child(
+        text("M".repeat(600))
+            .text_size(px(22.0))
+            .text_color(rgb(0))
+            .whitespace_nowrap(),
+    )
+}
+
 unsafe extern "C" {
     fn nsh_qt_test_host(
         context: *mut c_void,
@@ -39,6 +67,9 @@ unsafe extern "C" {
     fn nsh_qt_test_click(window: NonNull<c_void>, x: i32, y: i32);
     fn nsh_qt_test_color(window: NonNull<c_void>, x: i32, y: i32, color: u32) -> bool;
     fn nsh_qt_test_resize(parent: NonNull<c_void>, width: i32, height: i32);
+    fn nsh_qt_test_move(parent: NonNull<c_void>, x: i32);
+    fn nsh_qt_test_ink(window: NonNull<c_void>, x: i32, y: i32, w: i32, h: i32, color: u32)
+    -> bool;
 }
 
 fn embedded_apps_share_a_window(
@@ -94,13 +125,46 @@ fn embedded_apps_share_a_window(
     color(195, PRESSED_TWICE);
 }
 
+fn draws_positioned_glyphs(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for both text fixtures.
+    unsafe {
+        nsh_qt_test_resize(parent, 270, 90);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<MixedText>()))
+        .unwrap();
+    let ink = |x, y, width, height, color| {
+        // SAFETY: The test runs with the live window on the GUI thread.
+        assert!(unsafe { nsh_qt_test_ink(window, x, y, width, height, color) });
+    };
+    ink(24, 20, 250, 36, 0);
+    ink(24, 20, 250, 36, TEXT_RED);
+    if cfg!(target_os = "macos") {
+        // The test machine's system emoji font supplies a color fallback.
+        ink(24, 53, 56, 43, COLOR_GLYPH);
+    }
+
+    // Place the visible window well past the old single-texture limit.
+    // SAFETY: The native parent is still live on the GUI thread.
+    unsafe {
+        nsh_qt_test_move(parent, -4600);
+        nsh_qt_test_resize(parent, 12000, 90);
+    }
+    app.load(EngineConfig::new(Root::of::<WideText>())).unwrap();
+    ink(0, 13, 300, 38, 0);
+}
+
 extern "C" fn test(
     context: *mut c_void,
     window: NonNull<c_void>,
     left: NonNull<c_void>,
     right: NonNull<c_void>,
 ) -> bool {
-    let result = panic::catch_unwind(|| embedded_apps_share_a_window(window, left, right));
+    let result = panic::catch_unwind(|| {
+        embedded_apps_share_a_window(window, left, right);
+        draws_positioned_glyphs(window, left);
+    });
     let ok = result.is_ok();
     // SAFETY: `main` lends this result slot for the duration of the Qt call.
     *unsafe { &mut *context.cast::<Option<std::thread::Result<()>>>() } = Some(result);

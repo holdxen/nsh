@@ -5,8 +5,9 @@
 
 class NshSurface;
 class QQuickItem;
+struct GlyphCache;
 struct PreparedText;
-struct TextImage;
+struct TextPaint;
 
 // The wire types mirror bridge.rs. All slices are borrowed for the call.
 struct Bytes {
@@ -28,7 +29,7 @@ struct MountOp {
     std::uint32_t id, parent, before, color;
     Rect rect;
     float radius, opacity;
-    const TextImage *image;
+    const TextPaint *paint;
 };
 
 struct Hit {
@@ -93,6 +94,8 @@ void nsh_qt_request_frame(NshSurface *);
 PreparedText *nsh_qt_prepare_text(const Paragraph &);
 void nsh_qt_drop_text(PreparedText *);
 TextMeasure nsh_qt_measure_text(PreparedText *, float width);
-TextImage *nsh_qt_layout_text(PreparedText *, float width, float scale);
-void nsh_qt_drop_text_image(TextImage *);
+GlyphCache *nsh_qt_new_glyph_cache();
+void nsh_qt_drop_glyph_cache(GlyphCache *);
+TextPaint *nsh_qt_layout_text(PreparedText *, GlyphCache *, float width, float scale);
+void nsh_qt_drop_text_paint(TextPaint *);
 }

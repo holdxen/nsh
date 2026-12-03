@@ -15,7 +15,7 @@ use nsh_engine::EngineControl;
 use crate::{
     app::Session,
     bridge::{Hit, MountKind as Kind, MountOp, PointerEvent, Rect, Surface},
-    text::Raster,
+    text::Paint,
 };
 
 #[derive(Default)]
@@ -91,9 +91,9 @@ impl Mounter {
                     content,
                     ..
                 } => MountOp {
-                    image: layout
-                        .downcast::<Raster>()
-                        .map_or(std::ptr::null(), Raster::as_ptr),
+                    paint: layout
+                        .downcast::<Paint>()
+                        .map_or(std::ptr::null(), Paint::as_ptr),
                     rect: (*content).into(),
                     ..MountOp::new(Kind::Content, *id)
                 },

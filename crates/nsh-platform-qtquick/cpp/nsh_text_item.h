@@ -2,23 +2,19 @@
 
 #include "utils.h"
 
-#include <QImage>
+#include <memory>
 
-struct TextImage {
-    QImage pixels;
-    QPointF origin;
-};
+struct PositionedText;
 
 class NshTextItem : public NshItem {
 public:
     using NshItem::NshItem;
-    void setContent(const TextImage *content, QPointF origin);
+    void setContent(const TextPaint *content, QPointF origin);
 
 protected:
     QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) override;
 
 private:
-    QImage image;
+    std::shared_ptr<const PositionedText> text;
     QPointF offset;
-    bool changed = false;
 };

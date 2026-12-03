@@ -282,7 +282,7 @@ private:
             break;
         case MountKind::Content:
             if (auto *text = dynamic_cast<NshTextItem *>(item))
-                text->setContent(op.image, {r.x, r.y});
+                text->setContent(op.paint, {r.x, r.y});
             break;
         case MountKind::Pointer:
             item->pointerMode = op.flags;

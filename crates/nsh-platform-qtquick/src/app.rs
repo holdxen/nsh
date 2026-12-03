@@ -123,7 +123,7 @@ impl AppView {
             .scale
             .store(env.pixel_ratio.to_bits(), Ordering::Relaxed);
         let scale = self.session.scale.clone();
-        let engine = Engine::start(config, move || QtTextEngine { scale }, Sink(self.surface))?;
+        let engine = Engine::start(config, move || QtTextEngine::new(scale), Sink(self.surface))?;
         *self.session.engine.borrow_mut() = Some(engine);
         Ok(())
     }

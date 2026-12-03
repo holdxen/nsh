@@ -68,3 +68,30 @@ extern "C" bool nsh_qt_test_color(QQuickWindow *window, int x, int y, QRgb rgb) 
 extern "C" void nsh_qt_test_resize(QQuickItem *parent, int width, int height) {
     parent->setSize(QSizeF(width, height));
 }
+
+extern "C" void nsh_qt_test_move(QQuickItem *item, int x) {
+    item->setX(x);
+}
+
+extern "C" bool nsh_qt_test_ink(QQuickWindow *window, int x, int y, int w, int h, QRgb color) {
+    const bool matched = QTest::qWaitFor([&] {
+        const auto image = window->grabWindow();
+        const auto scale = image.devicePixelRatio();
+        const auto region = QRect(x * scale, y * scale, w * scale, h * scale).intersected(image.rect());
+        int pixels = 0;
+        for (int py = region.top(); py <= region.bottom(); ++py) {
+            for (int px = region.left(); px <= region.right(); ++px) {
+                const auto pixel = image.pixel(px, py);
+                const bool match = color == 0xffffffff
+                    ? qAbs(qRed(pixel) - qBlue(pixel)) > 30
+                    : (pixel & 0xffffff) == color;
+                if (match && ++pixels >= 20)
+                    return true;
+            }
+        }
+        return false;
+    }, 3000);
+    if (!matched)
+        qWarning() << "Missing text ink in" << QRect(x, y, w, h) << "for" << Qt::hex << color;
+    return matched;
+}
