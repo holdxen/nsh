@@ -267,6 +267,15 @@ impl Mounter {
                             }));
                         }
                     }
+                    if let Some((picture, bounds)) = item.image.shown() {
+                        let pixels = picture.pixels();
+                        let _ = surface.image(
+                            *id,
+                            pixels.rgba.as_ptr(),
+                            (pixels.width, pixels.height),
+                            bounds,
+                        );
+                    }
                     MountOp {
                         rect: (*frame).into(),
                         ..MountOp::new(Kind::Frame, *id)
@@ -323,13 +332,19 @@ impl Mounter {
                     id,
                     source,
                     resize_mode,
-                    ..
+                    options,
                 } => {
                     let scale = self.scale;
                     let item = self.interaction(*id);
                     let size = item.size;
-                    item.image
-                        .mount(*id, source.clone(), *resize_mode, size, scale);
+                    item.image.mount(
+                        *id,
+                        source.clone(),
+                        *resize_mode,
+                        options.position,
+                        size,
+                        scale,
+                    );
                     if let Some((request, generation)) =
                         item.image.request(&session.image_context(true))
                     {

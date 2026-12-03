@@ -123,6 +123,7 @@ pub(crate) struct Loaded {
 pub(crate) struct ImageState {
     source: Option<ImageSource>,
     mode: ResizeMode,
+    position: nsh_core::ObjectPosition,
     size: Size<Points>,
     scale: f32,
     generation: u64,
@@ -145,6 +146,7 @@ impl ImageState {
         id: NodeId,
         source: Option<ImageSource>,
         mode: ResizeMode,
+        position: nsh_core::ObjectPosition,
         size: Size<Points>,
         scale: f32,
     ) {
@@ -155,6 +157,7 @@ impl ImageState {
         }
         self.source = source;
         self.mode = mode;
+        self.position = position;
         self.id = id;
         self.size = size;
         self.scale = scale;
@@ -179,9 +182,7 @@ impl ImageState {
             Natural::Pixels(w, h) => Size::new(Points(w as f32), Points(h as f32)),
             Natural::Vector(points) => points,
         };
-        let bounds = self
-            .mode
-            .fit(natural, self.size, nsh_core::ObjectPosition::CENTER);
+        let bounds = self.mode.fit(natural, self.size, self.position);
         Some((picture, bounds))
     }
 
