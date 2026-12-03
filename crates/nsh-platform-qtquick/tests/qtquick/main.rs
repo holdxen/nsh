@@ -414,6 +414,16 @@ fn GradientView() -> impl IntoElement {
         )
 }
 
+/// Reports shaders as unavailable so shader views never mount without a renderer.
+#[component]
+fn ShaderAvailability() -> impl IntoElement {
+    view().flex_1().bg(if shaders_available() {
+        rgb(PRESSED_ONCE)
+    } else {
+        rgb(PRESSED_TWICE)
+    })
+}
+
 /// Shows a notification and records its answer and a press in the root color.
 #[component]
 fn Notifying() -> impl IntoElement {
@@ -1109,6 +1119,19 @@ fn gradient_backgrounds(window: NonNull<c_void>, parent: NonNull<c_void>) {
     near(253, 55, 0xf3c623, 10);
 }
 
+fn reports_shaders_unavailable(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 120, 80);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<ShaderAvailability>()))
+        .unwrap();
+    // SAFETY: The test runs on the GUI thread with a live window.
+    assert!(unsafe { nsh_qt_test_color(window, 30, 30, PRESSED_TWICE) });
+}
+
 fn notifications_answer_and_press(window: NonNull<c_void>, parent: NonNull<c_void>) {
     let mut app = AppView::new().unwrap();
     // SAFETY: The QML host lends a live parent for this test.
@@ -1190,6 +1213,7 @@ extern "C" fn test(
         canvas_replays_drawing(window, left);
         app_menu_bar_triggers_selection(window, left);
         notifications_answer_and_press(window, left);
+        reports_shaders_unavailable(window, left);
         keys_reach_the_focused_view(window, left);
         typing_into_an_input(window, left);
         tab_moves_between_inputs(window, left);

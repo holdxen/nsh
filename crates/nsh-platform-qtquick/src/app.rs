@@ -373,6 +373,9 @@ impl Session {
         #[cfg(not(feature = "dev"))]
         let sink = Sink { surface };
         let engine = Engine::start(config, move || QtTextEngine::new(scale), sink)?;
+        // This backend has no shader renderer: let the app see shaders as
+        // unavailable instead of mounting shader views that draw nothing.
+        engine.control().shaders_unavailable();
         #[cfg(feature = "dev")]
         if let Some(model) = &self.test_model {
             model.engine_started(engine.control());
