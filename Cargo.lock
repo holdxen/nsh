@@ -4121,6 +4121,7 @@ dependencies = [
  "cxx-qt-build",
  "image",
  "log",
+ "nsh-base",
  "nsh-core",
  "nsh-engine",
 ]
@@ -4194,6 +4195,28 @@ dependencies = [
  "windows",
  "windows-core",
  "windows-numerics",
+]
+
+[[package]]
+name = "nsh-qtquick-app"
+version = "0.8.0"
+dependencies = [
+ "log",
+ "nsh-base",
+ "nsh-core",
+ "nsh-engine",
+ "nsh-platform-qtquick",
+]
+
+[[package]]
+name = "nsh-qtquick-host"
+version = "0.8.0"
+dependencies = [
+ "log",
+ "nsh-base",
+ "nsh-core",
+ "nsh-engine",
+ "nsh-platform-qtquick",
 ]
 
 [[package]]

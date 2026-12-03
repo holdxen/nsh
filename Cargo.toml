@@ -255,7 +255,8 @@ webkit6 = "0.6"
 # The Linux backend's sounds: decoded once into memory, mixed in one pipeline
 # (GStreamer, which GTK's media streams already run on; the glib of gtk4's).
 libloading = "0.8"
-# The Qt Quick backend (`nsh-platform-qtquick`).
+# The Qt Quick backend (`nsh-platform-qtquick`) and its hosts.
+nsh-platform-qtquick = { version = "0.8.0", path = "crates/nsh-platform-qtquick", default-features = false }
 cxx-qt-build = "0.10"
 taffy = { version = "0.16", default-features = false, features = ["std", "flexbox", "grid", "block_layout", "content_size"] }
 # Features per crate: the runtime's binaries get only what they use.

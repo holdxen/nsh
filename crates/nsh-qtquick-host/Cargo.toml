@@ -1,0 +1,20 @@
+[package]
+name = "nsh-qtquick-host"
+description = "Development host app (Qt Quick) that runs a nsh bundle."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+readme.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+log.workspace = true
+nsh-base.workspace = true
+nsh-core.workspace = true
+nsh-engine = { workspace = true, features = ["js"] }
+nsh-platform-qtquick = { workspace = true, features = ["qt"] }

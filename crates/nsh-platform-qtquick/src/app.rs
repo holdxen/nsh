@@ -28,6 +28,24 @@ use crate::{
     text::QtTextEngine,
 };
 
+/// What a window runs.
+pub enum AppSource {
+    /// A Rust app: its root component.
+    Rust(Box<nsh_core::element::Root>),
+    /// A JS bundle.
+    Bundle(Box<nsh_engine::Bundle>),
+}
+
+/// The UI sets every app this surface runs may import (`nsh/base`, an
+/// app's own components). Set before [`run_app`] / [`AppView::load`].
+pub fn set_ui_sets(sets: Vec<nsh_core::element::Registry>) {
+    UI_SETS.with(|ui| *ui.borrow_mut() = sets);
+}
+
+thread_local! {
+    static UI_SETS: RefCell<Vec<nsh_core::element::Registry>> = RefCell::default();
+}
+
 /// Options for the standalone window, in logical points.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -113,6 +131,9 @@ impl AppView {
     /// Starts a single-surface app, replacing the app previously loaded here.
     /// The surface supplies its viewport, desktop environment and header metrics.
     pub fn load(&mut self, mut config: EngineConfig) -> io::Result<()> {
+        if config.ui_sets.is_empty() {
+            config.ui_sets = UI_SETS.with(|ui| ui.borrow().clone());
+        }
         self.stop();
         let metrics = self.surface.metrics();
         config.viewport = metrics.size();
@@ -335,10 +356,13 @@ extern "C" fn update_metrics(context: *mut c_void, metrics: SurfaceMetrics) {
         if env != previous {
             cx.environment.set(env);
             cx.scale.store(env.pixel_ratio.to_bits(), Ordering::Relaxed);
-            control.set_environment(env);
             if env.window != previous.window {
                 control.resize(env.window);
             }
+            control.set_environment(env);
+            // The engine lays the app out again at the new size on its own
+            // turn; ask for the frame that shows it.
+            control.frame();
         }
     }
 }

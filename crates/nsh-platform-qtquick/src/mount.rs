@@ -134,6 +134,11 @@ impl Mounter {
                     MountOp::new(Kind::Delete, *id)
                 }
                 MountItem::Frame { id, frame } => {
+                    // The surface's own root is the platform's to size, not
+                    // the core's.
+                    if *id == nsh_core::ROOT_ID {
+                        continue;
+                    }
                     let scale = self.scale;
                     let size_changed = self.interaction(*id).size != frame.size;
                     self.interaction(*id).size = frame.size;

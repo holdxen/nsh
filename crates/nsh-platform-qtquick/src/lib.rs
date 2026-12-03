@@ -10,4 +10,4 @@ mod mount;
 mod scroll;
 mod text;
 
-pub use app::{AppOptions, AppView, run_app};
+pub use app::{AppOptions, AppSource, AppView, run_app, set_ui_sets};

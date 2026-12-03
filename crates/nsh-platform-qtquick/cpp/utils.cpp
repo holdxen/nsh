@@ -10,6 +10,7 @@
 #include <QQuickWindow>
 #include <QStyleHints>
 #include <QThread>
+#include <QTimer>
 #include <QTransform>
 
 #include <algorithm>
@@ -122,10 +123,18 @@ public:
         setParentItem(parent);
         if (!parent)
             return;
-        auto fit = [this, parent] { setSize(parent->size()); };
+        // The window's content item may change size after this call (when it
+        // shows), so both the signals and the next frame fit the surface.
+        auto fit = [this, parent] {
+            if (parent->width() > 0 && parent->height() > 0)
+                setSize(parent->size());
+        };
         parentWidth = connect(parent, &QQuickItem::widthChanged, this, fit);
         parentHeight = connect(parent, &QQuickItem::heightChanged, this, fit);
         fit();
+        // The content item's size is its window's, which may settle a turn
+        // later (the first show).
+        QTimer::singleShot(0, this, fit);
     }
 
     void clear() {
@@ -366,8 +375,6 @@ private:
             nodes[op.id].reset();
             break;
         case MountKind::Frame:
-            // In a scroll view, the frames are where the batch places the
-            // child; the content's offset shifts it further.
             item->setFrameOrigin(QPointF(r.x, r.y));
             item->setSize({r.width, r.height});
             break;
