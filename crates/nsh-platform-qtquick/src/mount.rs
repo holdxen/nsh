@@ -3,8 +3,8 @@
 use std::ffi::c_void;
 
 use nsh_core::{
-    EdgeInsets, EventKind, EventMask, EventPayload, MountBatch, MountItem, NodeId, PointerEvents,
-    PressEvent, ViewKind,
+    BorderStyle, EdgeInsets, EventKind, EventMask, EventPayload, MountBatch, MountItem, NodeId,
+    PointerEvents, PressEvent, ViewKind,
     geometry::{Point, Points, Size, point, px},
     input::{self, Press},
     keymap::Modifiers,
@@ -14,7 +14,7 @@ use nsh_engine::EngineControl;
 
 use crate::{
     app::Session,
-    bridge::{Hit, MountKind as Kind, MountOp, PointerEvent, Rect, Surface},
+    bridge::{Decoration, Hit, MountKind as Kind, MountOp, PointerEvent, Rect, Surface},
     text::Paint,
 };
 
@@ -29,6 +29,7 @@ struct Interaction {
 #[derive(Default)]
 pub(crate) struct Mounter {
     ops: Vec<MountOp>,
+    decorations: Vec<Decoration>,
     interactions: Vec<Interaction>,
     press: Option<Press<NodeId>>,
 }
@@ -78,13 +79,27 @@ impl Mounter {
                     rect: extent.map(Rect::from).unwrap_or_default(),
                     ..MountOp::new(Kind::Overflow, *id)
                 },
-                MountItem::ViewStyle { id, style } => MountOp {
-                    color: style.background_color.0,
-                    radius: style.border_radius.0,
-                    opacity: style.opacity,
-                    flags: u8::from(style.overflow_hidden) | (u8::from(style.hidden) << 1),
-                    ..MountOp::new(Kind::Style, *id)
-                },
+                MountItem::ViewStyle { id, style } => {
+                    let decoration = self.decorations.len() as u32;
+                    self.decorations.push(Decoration {
+                        background: style.background_color.0,
+                        radii: style
+                            .corner_radius
+                            .to_array()
+                            .map(|radius| radius.unwrap_or(style.border_radius).0),
+                        widths: style.borders.widths.to_array().map(|width| width.0),
+                        colors: match style.borders.style {
+                            BorderStyle::Solid => style.borders.colors.map(|color| color.0),
+                            _ => [0; 4],
+                        },
+                    });
+                    MountOp {
+                        decoration,
+                        opacity: style.opacity,
+                        flags: u8::from(style.overflow_hidden) | (u8::from(style.hidden) << 1),
+                        ..MountOp::new(Kind::Style, *id)
+                    }
+                }
                 MountItem::Text {
                     id,
                     layout,
@@ -130,8 +145,9 @@ impl Mounter {
             };
             self.ops.push(op);
         }
-        let cancelled = !self.ops.is_empty() && surface.apply(&self.ops);
+        let cancelled = !self.ops.is_empty() && surface.apply(&self.ops, &self.decorations);
         self.ops.clear();
+        self.decorations.clear();
         if cancelled
             || self
                 .press

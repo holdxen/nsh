@@ -3,59 +3,17 @@
 
 #include <QGuiApplication>
 #include <QMouseEvent>
-#include <QPainter>
-#include <QQuickPaintedItem>
 #include <QQuickWindow>
 #include <QStyleHints>
 #include <QThread>
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 #include <vector>
 
 QColor nshColor(std::uint32_t rgba) {
     return QColor::fromRgba((rgba >> 8) | (rgba << 24));
-}
-
-class NshBackground : public QQuickPaintedItem {
-public:
-    explicit NshBackground(QQuickItem *parent) : QQuickPaintedItem(parent) {
-        setZ(-1);
-        setAntialiasing(true);
-    }
-
-    void paint(QPainter *painter) override {
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(color);
-        const QRectF bounds = boundingRect();
-        const qreal r = qBound<qreal>(0, radius, qMin(bounds.width(), bounds.height()) / 2);
-        painter->drawRoundedRect(bounds, r, r);
-    }
-
-    QColor color;
-    float radius = 0;
-};
-
-NshItem::NshItem(std::uint32_t id) : id(id) {}
-
-void NshItem::setBackground(QColor color, float radius) {
-    if (color.alpha() == 0) {
-        delete std::exchange(background, nullptr);
-        return;
-    }
-    if (!background) {
-        background = new NshBackground(this);
-        background->setSize(size());
-    }
-    background->color = color;
-    background->radius = radius;
-    background->update();
-}
-
-void NshItem::geometryChange(const QRectF &geometry, const QRectF &oldGeometry) {
-    QQuickItem::geometryChange(geometry, oldGeometry);
-    if (background && geometry.size() != oldGeometry.size())
-        background->setSize(geometry.size());
 }
 
 namespace {
@@ -161,10 +119,10 @@ public:
             window()->update();
     }
 
-    bool apply(const MountOp *ops, std::size_t count) {
+    bool apply(const MountOp *ops, std::size_t count, const Decoration *decorations) {
         const auto previousPress = pressed;
         for (std::size_t i = 0; i < count; ++i)
-            apply(ops[i]);
+            apply(ops[i], decorations);
         if (pressed) {
             const auto *item = node(pressed);
             if (!item || !isAncestorOf(item) || !item->isVisible())
@@ -232,7 +190,7 @@ private:
         item.setParentItem(nullptr);
     }
 
-    void apply(const MountOp &op) {
+    void apply(const MountOp &op, const Decoration *decorations) {
         if (op.kind == MountKind::View || op.kind == MountKind::Text) {
             if (op.id == root || node(op.id))
                 return;
@@ -258,8 +216,11 @@ private:
                 item->stackBefore(before);
             } else {
                 const auto children = parent->childItems();
-                if (!children.empty() && children.last() != item)
-                    item->stackAfter(children.last());
+                auto top = std::find_if(children.crbegin(), children.crend(), [](auto *child) {
+                    return dynamic_cast<NshItem *>(child) != nullptr;
+                });
+                if (top != children.crend() && *top != item)
+                    item->stackAfter(*top);
             }
             break;
         }
@@ -275,7 +236,7 @@ private:
             item->setSize({r.width, r.height});
             break;
         case MountKind::Style:
-            item->setBackground(nshColor(op.color), op.radius);
+            item->setDecoration(decorations[op.decoration]);
             item->setOpacity(op.opacity);
             item->setClip(op.flags & 1);
             item->setVisible(!(op.flags & 2));
@@ -386,8 +347,8 @@ void post_to_main_thread(NshSurface *surface, void *task, void (*call)(void *, v
     }, Qt::QueuedConnection);
 }
 
-bool nsh_qt_apply(NshSurface *surface, const MountOp *ops, std::size_t count) {
-    return surface->apply(ops, count);
+bool nsh_qt_apply(NshSurface *surface, const MountOp *ops, std::size_t count, const Decoration *decorations) {
+    return surface->apply(ops, count, decorations);
 }
 
 void nsh_qt_request_frame(NshSurface *surface) {

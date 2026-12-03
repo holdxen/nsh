@@ -23,12 +23,18 @@ enum class MountKind : std::uint8_t {
     View, Text, Insert, Remove, Delete, Frame, Style, Content, Pointer, Overflow,
 };
 
+struct Decoration {
+    std::uint32_t background;
+    float radii[4], widths[4];
+    std::uint32_t colors[4];
+};
+
 struct MountOp {
     MountKind kind;
     std::uint8_t flags;
-    std::uint32_t id, parent, before, color;
+    std::uint32_t id, parent, before, decoration;
     Rect rect;
-    float radius, opacity;
+    float opacity;
     const TextPaint *paint;
 };
 
@@ -89,7 +95,7 @@ void nsh_qt_set_parent(NshSurface *, QQuickItem *);
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);
 void post_to_main_thread(NshSurface *, void *task, void (*call)(void *, void *), void (*drop)(void *));
-bool nsh_qt_apply(NshSurface *, const MountOp *, std::size_t);
+bool nsh_qt_apply(NshSurface *, const MountOp *, std::size_t, const Decoration *);
 void nsh_qt_request_frame(NshSurface *);
 PreparedText *nsh_qt_prepare_text(const Paragraph &);
 void nsh_qt_drop_text(PreparedText *);

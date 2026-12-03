@@ -11,7 +11,11 @@ fn main() {
         let builder = CxxQtBuilder::new()
             .qt_module("Gui")
             .qt_module("Quick")
-            .cpp_files(["cpp/utils.cpp", "cpp/nsh_text_item.cpp"]);
+            .cpp_files([
+                "cpp/utils.cpp",
+                "cpp/nsh_text_item.cpp",
+                "cpp/nsh_decoration.cpp",
+            ]);
         #[cfg(feature = "qt-test")]
         let builder = builder
             .qt_module("Qml")

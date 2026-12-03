@@ -56,15 +56,22 @@ pub(crate) enum MountKind {
 }
 
 #[repr(C)]
+pub(crate) struct Decoration {
+    pub(crate) background: u32,
+    pub(crate) radii: [f32; 4],
+    pub(crate) widths: [f32; 4],
+    pub(crate) colors: [u32; 4],
+}
+
+#[repr(C)]
 pub(crate) struct MountOp {
     pub(crate) kind: MountKind,
     pub(crate) flags: u8,
     pub(crate) id: NodeId,
     pub(crate) parent: NodeId,
     pub(crate) before: NodeId,
-    pub(crate) color: u32,
+    pub(crate) decoration: u32,
     pub(crate) rect: Rect,
-    pub(crate) radius: f32,
     pub(crate) opacity: f32,
     pub(crate) paint: *const TextPaint,
 }
@@ -77,9 +84,8 @@ impl MountOp {
             id,
             parent: 0,
             before: 0,
-            color: 0,
+            decoration: 0,
             rect: Rect::default(),
-            radius: 0.0,
             opacity: 1.0,
             paint: std::ptr::null(),
         }
@@ -186,10 +192,10 @@ impl Surface {
         unsafe { post_to_main_thread(self, task, run_work, drop_work) };
     }
 
-    pub(crate) fn apply(self, ops: &[MountOp]) -> bool {
-        // SAFETY: This is called on the GUI thread. `ops` and the text paint records
-        // it points at stay alive throughout the synchronous call.
-        unsafe { nsh_qt_apply(self, ops.as_ptr(), ops.len()) }
+    pub(crate) fn apply(self, ops: &[MountOp], decorations: &[Decoration]) -> bool {
+        // SAFETY: This is called on the GUI thread. the operations, decorations and text
+        // paint records stay alive throughout the synchronous call.
+        unsafe { nsh_qt_apply(self, ops.as_ptr(), ops.len(), decorations.as_ptr()) }
     }
 
     pub(crate) fn request_frame(self) {
@@ -253,7 +259,12 @@ unsafe extern "C" {
         call: extern "C" fn(*mut c_void, *mut c_void),
         drop: extern "C" fn(*mut c_void),
     );
-    fn nsh_qt_apply(surface: Surface, ops: *const MountOp, len: usize) -> bool;
+    fn nsh_qt_apply(
+        surface: Surface,
+        ops: *const MountOp,
+        len: usize,
+        decorations: *const Decoration,
+    ) -> bool;
     fn nsh_qt_request_frame(surface: Surface);
     pub(crate) fn nsh_qt_prepare_text(paragraph: &Paragraph) -> *mut PreparedText;
     pub(crate) fn nsh_qt_drop_text(prepared: NonNull<PreparedText>);

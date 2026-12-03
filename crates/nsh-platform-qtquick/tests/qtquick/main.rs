@@ -59,6 +59,48 @@ fn WideText() -> impl IntoElement {
     )
 }
 
+#[component]
+fn BorderedView() -> impl IntoElement {
+    let rounded = signal(true);
+    view().flex_1().p(px(8.0)).child(
+        view()
+            .w(px(112.0))
+            .h(px(80.0))
+            .bg(rgb(0xf5e3bf))
+            .rounded_tl(move || px(if rounded.get() { 24.0 } else { 0.0 }))
+            .rounded_br(px(18.0))
+            .border_t(move || px(if rounded.get() { 7.0 } else { 0.0 }))
+            .border_r(px(9.0))
+            .border_b(px(5.0))
+            .border_l(px(3.0))
+            .border_t_color(rgb(0xa01440))
+            .border_r_color(rgb(0x1765a0))
+            .border_b_color(rgb(0x596416))
+            .border_l_color(rgb(0x7a1fa0))
+            .overflow_hidden()
+            .on_press(move |_: &()| rounded.update(|value| *value = !*value))
+            .child(
+                view()
+                    .absolute()
+                    .top(px(-7.0))
+                    .left(px(33.0))
+                    .w(px(30.0))
+                    .h(px(34.0))
+                    .bg(rgb(0x175d73)),
+            )
+            .child(
+                view()
+                    .absolute()
+                    .top(px(-7.0))
+                    .left(px(43.0))
+                    .w(px(17.0))
+                    .h(px(32.0))
+                    .bg(rgb(0xdc661f))
+                    .rounded(px(5.0)),
+            ),
+    )
+}
+
 unsafe extern "C" {
     fn nsh_qt_test_host(
         context: *mut c_void,
@@ -155,6 +197,35 @@ fn draws_positioned_glyphs(window: NonNull<c_void>, parent: NonNull<c_void>) {
     ink(0, 13, 300, 38, 0);
 }
 
+fn draws_view_decorations(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 130, 96);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<BorderedView>()))
+        .unwrap();
+    let pixel = |x, y, color| {
+        // SAFETY: The test runs with the live window on the GUI thread.
+        assert!(unsafe { nsh_qt_test_color(window, x, y, color) });
+    };
+    pixel(28, 23, HOST);
+    pixel(133, 97, HOST);
+    pixel(98, 63, 0xf5e3bf);
+    pixel(75, 23, 0xa01440);
+    pixel(132, 52, 0x1765a0);
+    pixel(84, 97, 0x596416);
+    pixel(25, 53, 0x7a1fa0);
+    pixel(75, 33, 0xdc661f);
+    pixel(75, 17, HOST);
+    // SAFETY: The Qt test click targets this test's live window.
+    unsafe { nsh_qt_test_click(window, 98, 62) };
+    pixel(29, 23, 0xf5e3bf);
+    pixel(106, 23, 0xf5e3bf);
+    pixel(75, 17, HOST);
+}
+
 extern "C" fn test(
     context: *mut c_void,
     window: NonNull<c_void>,
@@ -163,6 +234,7 @@ extern "C" fn test(
 ) -> bool {
     let result = panic::catch_unwind(|| {
         embedded_apps_share_a_window(window, left, right);
+        draws_view_decorations(window, left);
         draws_positioned_glyphs(window, left);
     });
     let ok = result.is_ok();
