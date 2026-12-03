@@ -66,6 +66,9 @@ pub(crate) struct Mounter {
     /// The roots of the app's windows of its own (`<Window>`, `Window.open`)
     /// that are open. They share the surface, so each fills it.
     windows: Vec<NodeId>,
+    /// What `SetMenu` gave us, kept so new labels can rebuild the native bar.
+    app_menu_items: Option<Arc<[nsh_core::desktop::MenuItem]>>,
+    menu_labels: nsh_core::desktop::MenuLabels,
 }
 
 impl Mounter {
@@ -274,6 +277,58 @@ impl Mounter {
         &mut self.interactions[index]
     }
 
+    /// Rebuilds the native application menu with the core's standard menus
+    /// and the labels it translated for the app's language.
+    fn build_app_menu(
+        &mut self,
+        surface: Surface,
+        session: &Session,
+        items: &[nsh_core::desktop::MenuItem],
+    ) {
+        use nsh_core::desktop::{MenuItem, MenuLabels};
+
+        fn titled(items: &[MenuItem], labels: &MenuLabels) -> Vec<MenuItem> {
+            fn fill(items: &mut [MenuItem], labels: &MenuLabels) {
+                for item in items {
+                    match item {
+                        MenuItem::Action(action) => {
+                            if let Some(role) = action.role
+                                && action.label.is_empty()
+                            {
+                                action.label = labels.label(role).replace("%{app}", "Native Shell");
+                            }
+                        }
+                        MenuItem::Submenu { items, .. } => fill(items, labels),
+                        MenuItem::Separator => {}
+                    }
+                }
+            }
+            let mut bar = nsh_core::desktop::menu_bar(items, true);
+            labels.title_menus(&mut bar);
+            fill(&mut bar, labels);
+            bar
+        }
+
+        let bar = titled(items, &self.menu_labels);
+        let mut data = MenuData {
+            wires: Vec::new(),
+            labels: Vec::new(),
+        };
+        flatten_menu(&bar, -1, &mut data.wires, &mut data.labels);
+        let context = SessionContext(session as *const Session as usize);
+        // The mounter runs on Qt's GUI thread, so the bar exists for any
+        // selection the user makes in the same turn.
+        unsafe {
+            bridge::nsh_qt_set_app_menu(
+                surface,
+                context.0 as *mut c_void,
+                data.wires.as_ptr(),
+                data.wires.len(),
+                crate::app::menu_bar_selected,
+            )
+        };
+    }
+
     /// A command for the main window belongs to the host; a window of the
     /// app's own gets its own Qt window.
     fn command(
@@ -348,25 +403,16 @@ impl Mounter {
             return;
         }
         if let DesktopCommand::SetMenu(items) = &**desktop {
-            let mut data = MenuData {
-                wires: Vec::new(),
-                labels: Vec::new(),
-            };
-            if let Some(items) = items {
-                flatten_menu(items, -1, &mut data.wires, &mut data.labels);
+            self.app_menu_items = items.clone();
+            let items = items.as_deref().unwrap_or_default();
+            self.build_app_menu(surface, session, items);
+            return;
+        }
+        if let DesktopCommand::SetMenuLabels(labels) = &**desktop {
+            self.menu_labels = (**labels).clone();
+            if let Some(items) = self.app_menu_items.clone() {
+                self.build_app_menu(surface, session, &items);
             }
-            let context = SessionContext(session as *const Session as usize);
-            // The mounter runs on Qt's GUI thread; building the menu here
-            // avoids a queued task racing the first selection.
-            unsafe {
-                bridge::nsh_qt_set_app_menu(
-                    surface,
-                    context.0 as *mut c_void,
-                    data.wires.as_ptr(),
-                    data.wires.len(),
-                    crate::app::menu_bar_selected,
-                )
-            };
             return;
         }
         match &**desktop {
