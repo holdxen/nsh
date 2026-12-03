@@ -116,6 +116,9 @@ struct SurfaceCallbacks {
                           std::uint32_t start, std::uint32_t end, Rect caret, std::uint8_t reason);
     void (*input_submit)(void *, NshSurface *, std::uint32_t id, Bytes text, std::uint32_t count);
     void (*input_focus)(void *, NshSurface *, std::uint32_t id, bool focused);
+    // An IME's composition: the text being composed (empty once it ends).
+    void (*input_composing)(void *, NshSurface *, std::uint32_t id, Bytes text);
+    void (*input_composition)(void *, NshSurface *, std::uint32_t id, bool composing, Bytes text);
 };
 
 // The user asked to close an app window (`reason` matches CloseReason as a

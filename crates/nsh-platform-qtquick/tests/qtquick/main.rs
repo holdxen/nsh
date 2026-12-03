@@ -477,6 +477,7 @@ unsafe extern "C" {
     fn nsh_qt_test_wheel(parent: NonNull<c_void>, x: i32, y: i32, angle_x: i32, angle_y: i32);
     fn nsh_qt_test_key(parent: NonNull<c_void>, key: i32, text: *const c_char, modifiers: i32);
     fn nsh_qt_test_focused(parent: NonNull<c_void>) -> u32;
+    fn nsh_qt_test_compose(parent: NonNull<c_void>, preedit: *const c_char, commit: *const c_char);
 }
 
 fn keys_reach_the_focused_view(window: NonNull<c_void>, parent: NonNull<c_void>) {
@@ -519,6 +520,24 @@ fn typing_into_an_input(window: NonNull<c_void>, parent: NonNull<c_void>) {
         nsh_qt_test_click(window, 40, 30);
         nsh_qt_test_key(parent, i32::from(b'H'), c"H".as_ptr(), 0);
         nsh_qt_test_key(parent, i32::from(b'i'), c"i".as_ptr(), 0);
+    }
+    assert!(unsafe { nsh_qt_test_color(window, 100, 100, PRESSED_ONCE) });
+}
+
+fn ime_commit_reaches_the_input(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 200, 110);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<TypingField>()))
+        .unwrap();
+    assert!(unsafe { nsh_qt_test_color(window, 100, 100, INITIAL) });
+    // SAFETY: These target this test's live Qt window and surface.
+    unsafe {
+        nsh_qt_test_click(window, 40, 30);
+        nsh_qt_test_compose(parent, c"x".as_ptr(), c"Hi".as_ptr());
     }
     assert!(unsafe { nsh_qt_test_color(window, 100, 100, PRESSED_ONCE) });
 }
@@ -891,6 +910,7 @@ extern "C" fn test(
         keys_reach_the_focused_view(window, left);
         typing_into_an_input(window, left);
         tab_moves_between_inputs(window, left);
+        ime_commit_reaches_the_input(window, left);
         scrolls_its_content(window, left);
         shows_pictures(window, left);
         draws_view_decorations(window, left);

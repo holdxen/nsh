@@ -3,6 +3,9 @@
 #include "nsh_image_item.h"
 
 #include <QKeyEvent>
+#include <QInputMethodEvent>
+#include <QInputMethod>
+#include <QVariant>
 #include <QCloseEvent>
 #include <QBuffer>
 
@@ -252,6 +255,29 @@ protected:
         event->accept();
     }
 
+    void inputMethodEvent(QInputMethodEvent *event) override {
+        if (auto *input = dynamic_cast<NshInputItem *>(focused)) {
+            input->compose(*this, event->preeditString(), event->commitString());
+            event->accept();
+        } else {
+            event->ignore();
+        }
+    }
+
+    QVariant inputMethodQuery(Qt::InputMethodQuery query) const override {
+        auto *input = dynamic_cast<NshInputItem *>(focused);
+        switch (query) {
+        case Qt::ImEnabled:
+            return input != nullptr;
+        case Qt::ImCursorRectangle:
+            return input ? QVariant(input->cursorRect()) : QVariant();
+        case Qt::ImMaximumTextLength:
+            return input ? QVariant(input->maxLength()) : QVariant();
+        default:
+            return QQuickItem::inputMethodQuery(query);
+        }
+    }
+
     void wheelEvent(QWheelEvent *event) override {
         const auto pixels = event->pixelDelta();
         const auto angle = event->angleDelta();
@@ -399,6 +425,28 @@ public:
     void inputFocus(NshInputItem *item, bool focused) {
         if (callbacks.input_focus)
             callbacks.input_focus(context, this, item ? item->id : 0, focused);
+        if (auto *method = QGuiApplication::inputMethod())
+            method->update(Qt::ImEnabled | Qt::ImCursorRectangle);
+    }
+
+    void inputComposing(NshInputItem *item, const QString &text) {
+        if (!callbacks.input_composing)
+            return;
+        const QByteArray bytes = text.toUtf8();
+        callbacks.input_composing(
+            context, this, item->id,
+            {reinterpret_cast<const std::uint8_t *>(bytes.constData()),
+             std::size_t(bytes.size())});
+    }
+
+    void inputComposition(NshInputItem *item, bool composing, const QString &text) {
+        if (!callbacks.input_composition)
+            return;
+        const QByteArray bytes = text.toUtf8();
+        callbacks.input_composition(
+            context, this, item->id, composing,
+            {reinterpret_cast<const std::uint8_t *>(bytes.constData()),
+             std::size_t(bytes.size())});
     }
 
     const std::shared_ptr<NshItemTable> table;
@@ -649,7 +697,7 @@ NshInputItem::NshInputItem(std::uint32_t id, std::uint8_t flags, std::uint32_t m
 
 void NshInputItem::configure(std::uint8_t flags, std::uint32_t maxLength) {
     this->flags = flags;
-    this->maxLength = maxLength;
+    this->maxLength_ = maxLength;
 }
 
 void NshInputItem::setValue(Bytes value, std::uint32_t count) {
@@ -689,6 +737,23 @@ void NshInputItem::report(NshSurface &surface, std::uint8_t reason) {
                          std::uint32_t(toUtf16(std::max(caret, anchor))), caretRect(), reason);
 }
 
+QRectF NshInputItem::cursorRect() const {
+    const Rect rect = caretRect();
+    return QRectF(rect.x, rect.y, rect.width, rect.height);
+}
+
+void NshInputItem::compose(NshSurface &surface, const QString &preedit, const QString &commit) {
+    if (!commit.isEmpty())
+        edit(surface, 0, commit);
+    if (!preedit.isEmpty()) {
+        surface.inputComposing(this, preedit);
+        surface.inputComposition(this, true, preedit);
+    } else {
+        surface.inputComposing(this, QString());
+        surface.inputComposition(this, false, QString());
+    }
+}
+
 void NshInputItem::edit(NshSurface &surface, int key, const QString &insert) {
     if (key == Qt::Key_Tab || key == Qt::Key_Backtab)
         return;
@@ -696,9 +761,9 @@ void NshInputItem::edit(NshSurface &surface, int key, const QString &insert) {
     const int length = text.size();
     const int start = std::min(caret, anchor);
     const int end = std::max(caret, anchor);
-    const qsizetype capacity = maxLength == 0
+    const qsizetype capacity = maxLength_ == 0
                                    ? std::numeric_limits<qsizetype>::max()
-                                   : qsizetype(maxLength) - (length - (end - start));
+                                   : qsizetype(maxLength_) - (length - (end - start));
     bool changed = false;
     bool moved = false;
 

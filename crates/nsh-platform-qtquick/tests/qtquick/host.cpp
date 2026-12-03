@@ -5,6 +5,7 @@
 #include <QQuickWindow>
 #include <QWheelEvent>
 #include <QKeyEvent>
+#include <QInputMethodEvent>
 
 #include "../../cpp/shared.h"
 
@@ -183,6 +184,16 @@ extern "C" void nsh_qt_test_wheel(QQuickItem *container, int x, int y, int angle
 }
 
 // Sends the key to the surface's focused item as the window would.
+extern "C" void nsh_qt_test_compose(QQuickItem *container, const char *preedit, const char *commit) {
+    const auto children = container->childItems();
+    if (children.isEmpty())
+        return;
+    QList<QInputMethodEvent::Attribute> attributes;
+    QInputMethodEvent event(QString::fromUtf8(preedit), attributes);
+    event.setCommitString(QString::fromUtf8(commit));
+    QCoreApplication::sendEvent(children.first(), &event);
+}
+
 extern "C" std::uint32_t nsh_qt_test_focused(QQuickItem *container) {
     const auto children = container->childItems();
     if (children.isEmpty())

@@ -120,6 +120,8 @@ impl Windows {
             input_changed: crate::app::input_changed,
             input_submit: crate::app::input_submit,
             input_focus: crate::app::input_focus,
+            input_composing: crate::app::input_composing,
+            input_composition: crate::app::input_composition,
         };
         let context = session as *const Session as *mut c_void;
         // SAFETY: All of this runs on the Qt GUI thread with a live session

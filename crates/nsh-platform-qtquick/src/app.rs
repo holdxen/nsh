@@ -101,6 +101,8 @@ impl AppView {
             input_changed,
             input_submit,
             input_focus,
+            input_composing,
+            input_composition,
         };
         // SAFETY: The boxed context lives until the native surface is destroyed.
         let native = unsafe { bridge::nsh_qt_new(ROOT_ID, (&raw mut *session).cast(), callbacks) };
@@ -513,6 +515,44 @@ impl SurfaceMetrics {
             ColorScheme::Light
         };
     }
+}
+
+pub(crate) extern "C" fn input_composing(
+    context: *mut c_void,
+    _surface: Surface,
+    id: NodeId,
+    bytes: crate::bridge::Bytes,
+) {
+    // SAFETY: Qt calls with a live session and UTF-8 bytes for this call.
+    let cx = unsafe { &*context.cast::<Session>() };
+    let Some(control) = cx.control() else {
+        return;
+    };
+    let text = unsafe { bytes.as_str() }.to_owned();
+    control.input_composing(id, (!text.is_empty()).then_some(text));
+}
+
+pub(crate) extern "C" fn input_composition(
+    context: *mut c_void,
+    _surface: Surface,
+    id: NodeId,
+    composing: bool,
+    bytes: crate::bridge::Bytes,
+) {
+    // SAFETY: Qt calls with a live session and UTF-8 bytes for this call.
+    let cx = unsafe { &*context.cast::<Session>() };
+    let Some(control) = cx.control() else {
+        return;
+    };
+    let text = unsafe { bytes.as_str() }.to_owned();
+    control.dispatch_event(
+        id,
+        EventKind::CompositionChange,
+        EventPayload::Map(vec![
+            ("composing", PayloadValue::Bool(composing)),
+            ("text", PayloadValue::Str(text)),
+        ]),
+    );
 }
 
 fn input_bounds(rect: crate::bridge::Rect) -> Bounds<nsh_core::Points> {

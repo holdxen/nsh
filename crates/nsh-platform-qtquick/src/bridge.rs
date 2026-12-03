@@ -234,6 +234,8 @@ pub(crate) struct SurfaceCallbacks {
         extern "C" fn(*mut c_void, Surface, NodeId, Bytes, u32, u32, u32, Rect, u8),
     pub(crate) input_submit: extern "C" fn(*mut c_void, Surface, NodeId, Bytes, u32),
     pub(crate) input_focus: extern "C" fn(*mut c_void, Surface, NodeId, bool),
+    pub(crate) input_composing: extern "C" fn(*mut c_void, Surface, NodeId, Bytes),
+    pub(crate) input_composition: extern "C" fn(*mut c_void, Surface, NodeId, bool, Bytes),
 }
 
 #[repr(C)]

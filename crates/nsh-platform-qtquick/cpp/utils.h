@@ -75,7 +75,10 @@ public:
     void setValue(Bytes text, std::uint32_t count);
     void setContent(Rect content);
     void edit(NshSurface &surface, int key, const QString &text);
+    void compose(NshSurface &surface, const QString &preedit, const QString &commit);
     void click(NshSurface &surface, QPointF local);
+    QRectF cursorRect() const;
+    std::uint32_t maxLength() const { return maxLength_; }
 
 private:
     void report(NshSurface &surface, std::uint8_t reason);
@@ -88,5 +91,5 @@ private:
     int anchor = 0;
     Rect content{};
     std::uint8_t flags = 0;
-    std::uint32_t maxLength = 0;
+    std::uint32_t maxLength_ = 0;
 };
