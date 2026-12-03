@@ -361,6 +361,7 @@ void NshItem::geometryChange(const QRectF &geometry, const QRectF &oldGeometry) 
     QQuickItem::geometryChange(geometry, oldGeometry);
     if (geometry.size() == oldGeometry.size())
         return;
+    updateTransform();
     if (background)
         background->setSize(geometry.size());
     if (border)

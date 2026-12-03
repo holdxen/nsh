@@ -6,9 +6,12 @@
 #include <QQuickWindow>
 #include <QStyleHints>
 #include <QThread>
+#include <QTransform>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -17,31 +20,50 @@ QColor nshColor(std::uint32_t rgba) {
 }
 
 namespace {
-Hit hit(const NshItem &item, QPointF page) {
-    const auto local = item.mapFromScene(page);
+Hit hit(const NshItem &item, QPointF local) {
     return {item.id, float(local.x()), float(local.y()), float(item.width()), float(item.height())};
 }
 
-// Follow the same sibling order as the scene graph. The item behind a hit is
-// never an ancestor, and the internal background item is not an NSH node.
-NshItem *hitItem(QQuickItem *parent, QPointF page) {
+std::optional<QPointF> localPoint(const NshItem &item, QPointF scene) {
+    const auto projection = item.itemTransform(nullptr, nullptr);
+    bool invertible;
+    const auto toLocal = projection.inverted(&invertible);
+    if (!invertible)
+        return std::nullopt;
+    const auto local = toLocal.map(scene);
+    const qreal w = projection.m13() * local.x() + projection.m23() * local.y() + projection.m33();
+    if (w <= 0 || !std::isfinite(local.x()) || !std::isfinite(local.y()))
+        return std::nullopt;
+    return local;
+}
+
+// Follow the scene graph's sibling order, collecting the hit path leaf first.
+bool hitItems(QQuickItem *parent, QPointF scene, std::vector<Hit> &hits) {
     const auto children = parent->childItems();
     for (auto it = children.crbegin(); it != children.crend(); ++it) {
         auto *item = dynamic_cast<NshItem *>(*it);
         if (!item || !item->isVisible() || item->pointerMode == 1)
             continue;
-        const auto local = item->mapFromScene(page);
-        const bool inside = item->contains(local);
+        const auto local = localPoint(*item, scene);
+        const bool inside = local && item->contains(*local);
         if (item->clip() && !inside)
             continue;
-        if (item->pointerMode != 3 && (inside || item->overflow.contains(local))) {
-            if (auto *child = hitItem(item, page))
-                return child;
+        // NSH's overflow extent describes layout boxes, so it cannot
+        // reject a branch with descendants painted outside those boxes.
+        const bool insideBranch = inside || (local && item->overflow.contains(*local))
+            || item->hasTransformedChildren();
+        if (item->pointerMode != 3 && insideBranch && hitItems(item, scene, hits)) {
+            if (local && item->pointerMode != 2)
+                hits.push_back(hit(*item, *local));
+            return true;
         }
-        if (item->pointerMode != 2 && (inside || item->boundingRect().marginsAdded(item->hitSlop).contains(local)))
-            return item;
+        if (local && item->pointerMode != 2
+            && (inside || item->boundingRect().marginsAdded(item->hitSlop).contains(*local))) {
+            hits.push_back(hit(*item, *local));
+            return true;
+        }
     }
-    return nullptr;
+    return false;
 }
 
 std::uint8_t modifiers(Qt::KeyboardModifiers value) {
@@ -119,10 +141,10 @@ public:
             window()->update();
     }
 
-    bool apply(const MountOp *ops, std::size_t count, const Decoration *decorations) {
+    bool apply(const MountOp *ops, std::size_t count, const VisualStyle *styles, const Transform *transforms) {
         const auto previousPress = pressed;
         for (std::size_t i = 0; i < count; ++i)
-            apply(ops[i], decorations);
+            apply(ops[i], styles, transforms);
         if (pressed) {
             const auto *item = node(pressed);
             if (!item || !isAncestorOf(item) || !item->isVisible())
@@ -187,10 +209,10 @@ private:
                 break;
             }
         }
-        item.setParentItem(nullptr);
+        item.reparentTo(nullptr);
     }
 
-    void apply(const MountOp &op, const Decoration *decorations) {
+    void apply(const MountOp &op, const VisualStyle *styles, const Transform *transforms) {
         if (op.kind == MountKind::View || op.kind == MountKind::Text) {
             if (op.id == root || node(op.id))
                 return;
@@ -211,7 +233,7 @@ private:
             QQuickItem *parent = op.parent == root ? static_cast<QQuickItem *>(this) : node(op.parent);
             if (!parent)
                 break;
-            item->setParentItem(parent);
+            item->reparentTo(parent);
             if (auto *before = node(op.before); before && before->parentItem() == parent) {
                 item->stackBefore(before);
             } else {
@@ -235,12 +257,15 @@ private:
             item->setPosition({r.x, r.y});
             item->setSize({r.width, r.height});
             break;
-        case MountKind::Style:
-            item->setDecoration(decorations[op.decoration]);
+        case MountKind::Style: {
+            const auto &style = styles[op.style];
+            item->setDecoration(style.decoration);
+            item->setTransform(style.transform ? transforms + style.transform - 1 : nullptr);
             item->setOpacity(op.opacity);
             item->setClip(op.flags & 1);
             item->setVisible(!(op.flags & 2));
             break;
+        }
         case MountKind::Content:
             if (auto *text = dynamic_cast<NshTextItem *>(item))
                 text->setContent(op.paint, {r.x, r.y});
@@ -263,12 +288,7 @@ private:
             return false;
         pressPosition = event->position();
         hits.clear();
-        const auto scene = mapToScene(pressPosition);
-        for (auto *item = hitItem(this, scene); item;
-             item = dynamic_cast<NshItem *>(item->parentItem())) {
-            if (item->pointerMode != 2)
-                hits.push_back(hit(*item, scene));
-        }
+        hitItems(this, mapToScene(pressPosition), hits);
         pressed = callbacks.pointer(context, {
             PointerPhase::Down, modifiers(event->modifiers()), clicks,
             float(pressPosition.x()), float(pressPosition.y()), hits.data(), hits.size(),
@@ -279,11 +299,14 @@ private:
     void finish(PointerPhase phase, QPointF page) {
         const auto *item = node(std::exchange(pressed, 0));
         if (item && item->isVisible() && isAncestorOf(item)) {
-            const auto target = hit(*item, mapToScene(page));
-            callbacks.pointer(context, {phase, 0, 0, float(page.x()), float(page.y()), &target, 1});
-        } else {
-            callbacks.pointer(context, {PointerPhase::Cancel, 0, 0, float(page.x()), float(page.y()), nullptr, 0});
+            const auto local = localPoint(*item, mapToScene(page));
+            if (local) {
+                const auto target = hit(*item, *local);
+                callbacks.pointer(context, {phase, 0, 0, float(page.x()), float(page.y()), &target, 1});
+                return;
+            }
         }
+        callbacks.pointer(context, {PointerPhase::Cancel, 0, 0, float(page.x()), float(page.y()), nullptr, 0});
     }
 
     const std::uint32_t root;
@@ -347,8 +370,8 @@ void post_to_main_thread(NshSurface *surface, void *task, void (*call)(void *, v
     }, Qt::QueuedConnection);
 }
 
-bool nsh_qt_apply(NshSurface *surface, const MountOp *ops, std::size_t count, const Decoration *decorations) {
-    return surface->apply(ops, count, decorations);
+bool nsh_qt_apply(NshSurface *surface, const MountOp *ops, std::size_t count, const VisualStyle *styles, const Transform *transforms) {
+    return surface->apply(ops, count, styles, transforms);
 }
 
 void nsh_qt_request_frame(NshSurface *surface) {

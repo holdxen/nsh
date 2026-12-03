@@ -14,7 +14,10 @@ use nsh_engine::EngineControl;
 
 use crate::{
     app::Session,
-    bridge::{Decoration, Hit, MountKind as Kind, MountOp, PointerEvent, Rect, Surface},
+    bridge::{
+        Decoration, Hit, MountKind as Kind, MountOp, PointerEvent, Rect, Surface, Transform,
+        VisualStyle,
+    },
     text::Paint,
 };
 
@@ -29,7 +32,8 @@ struct Interaction {
 #[derive(Default)]
 pub(crate) struct Mounter {
     ops: Vec<MountOp>,
-    decorations: Vec<Decoration>,
+    styles: Vec<VisualStyle>,
+    transforms: Vec<Transform>,
     interactions: Vec<Interaction>,
     press: Option<Press<NodeId>>,
 }
@@ -80,8 +84,12 @@ impl Mounter {
                     ..MountOp::new(Kind::Overflow, *id)
                 },
                 MountItem::ViewStyle { id, style } => {
-                    let decoration = self.decorations.len() as u32;
-                    self.decorations.push(Decoration {
+                    let index = self.styles.len() as u32;
+                    let transform = Transform::from_style(style).map_or(0, |transform| {
+                        self.transforms.push(transform);
+                        self.transforms.len() as u32
+                    });
+                    let decoration = Decoration {
                         background: style.background_color.0,
                         radii: style
                             .corner_radius
@@ -92,9 +100,13 @@ impl Mounter {
                             BorderStyle::Solid => style.borders.colors.map(|color| color.0),
                             _ => [0; 4],
                         },
+                    };
+                    self.styles.push(VisualStyle {
+                        decoration,
+                        transform,
                     });
                     MountOp {
-                        decoration,
+                        style: index,
                         opacity: style.opacity,
                         flags: u8::from(style.overflow_hidden) | (u8::from(style.hidden) << 1),
                         ..MountOp::new(Kind::Style, *id)
@@ -145,9 +157,11 @@ impl Mounter {
             };
             self.ops.push(op);
         }
-        let cancelled = !self.ops.is_empty() && surface.apply(&self.ops, &self.decorations);
+        let cancelled =
+            !self.ops.is_empty() && surface.apply(&self.ops, &self.styles, &self.transforms);
         self.ops.clear();
-        self.decorations.clear();
+        self.styles.clear();
+        self.transforms.clear();
         if cancelled
             || self
                 .press

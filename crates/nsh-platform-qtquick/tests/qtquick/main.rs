@@ -2,7 +2,12 @@
 
 use std::{ffi::c_void, panic, ptr::NonNull};
 
-use nsh_core::{element::Root, prelude::*};
+use nsh_core::{
+    PressEvent,
+    element::Root,
+    geometry::{deg, percentage},
+    prelude::*,
+};
 use nsh_engine::EngineConfig;
 use nsh_platform_qtquick::AppView;
 
@@ -99,6 +104,109 @@ fn BorderedView() -> impl IntoElement {
                     .rounded(px(5.0)),
             ),
     )
+}
+
+#[component]
+fn TransformedViews() -> impl IntoElement {
+    let resized = signal(false);
+    let clipped = signal(false);
+    let rotated = signal(false);
+    let tilted = signal(false);
+    let pressed_outside = signal(false);
+    view()
+        .flex_1()
+        .bg(move || {
+            rgb(if pressed_outside.get() {
+                0xe8edf1
+            } else {
+                0xffffff
+            })
+        })
+        .on_press(move |_: &()| pressed_outside.set(true))
+        .child(
+            view()
+                .absolute()
+                .left(px(12.0))
+                .top(px(14.0))
+                .w(px(28.0))
+                .h(px(30.0))
+                .bg(rgb(0xdce7de))
+                .style_when(clipped, |style| style.overflow_hidden())
+                .child(
+                    view()
+                        .w(move || px(if resized.get() { 30.0 } else { 20.0 }))
+                        .h(px(20.0))
+                        .translate_x(move || {
+                            percentage(if pressed_outside.get() { 0.0 } else { 2.0 })
+                        })
+                        .bg(move || rgb(if resized.get() { PRESSED_ONCE } else { INITIAL }))
+                        .on_press(move |event: &PressEvent| {
+                            if (event.position.x.0 - 8.0).abs() < 1.0
+                                && (event.position.y.0 - 9.0).abs() < 1.0
+                                && (event.page_position.x.0 - 60.0).abs() < 1.0
+                            {
+                                resized.set(true);
+                            }
+                        }),
+                ),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(140.0))
+                .top(px(14.0))
+                .w(px(24.0))
+                .h(px(22.0))
+                .bg(move || {
+                    rgb(if clipped.get() {
+                        PRESSED_TWICE
+                    } else {
+                        INITIAL
+                    })
+                })
+                .on_press(move |_: &()| clipped.set(true)),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(140.0))
+                .top(px(14.0))
+                .w(px(24.0))
+                .h(px(22.0))
+                .scale_x(0.0)
+                .bg(rgb(TEXT_RED))
+                .on_press(move |_: &()| pressed_outside.set(true)),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(130.0))
+                .top(px(55.0))
+                .w(px(26.0))
+                .h(px(10.0))
+                .rounded(px(2.0))
+                .origin_top_left()
+                .rotate(deg(90.0))
+                .bg(move || rgb(if rotated.get() { PRESSED_ONCE } else { INITIAL }))
+                .on_press(move |_: &()| rotated.set(true)),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(200.0))
+                .top(px(50.0))
+                .w(px(72.0))
+                .h(px(42.0))
+                .perspective(px(90.0))
+                .child(
+                    view()
+                        .w(px(60.0))
+                        .h(px(32.0))
+                        .rotate_y(deg(60.0))
+                        .bg(move || rgb(if tilted.get() { PRESSED_ONCE } else { INITIAL }))
+                        .on_press(move |_: &()| tilted.set(true)),
+                ),
+        )
 }
 
 unsafe extern "C" {
@@ -226,6 +334,48 @@ fn draws_view_decorations(window: NonNull<c_void>, parent: NonNull<c_void>) {
     pixel(75, 17, HOST);
 }
 
+fn transform_paint_and_input(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for the transform fixture.
+    unsafe {
+        nsh_qt_test_resize(parent, 280, 90);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<TransformedViews>()))
+        .unwrap();
+    let pixel = |x, y, color| {
+        // SAFETY: The test runs on the GUI thread with a live window.
+        assert!(unsafe { nsh_qt_test_color(window, x, y, color) });
+    };
+    let click = |x, y| {
+        // SAFETY: The Qt test event targets this test's live window.
+        unsafe { nsh_qt_test_click(window, x, y) };
+    };
+    pixel(76, 35, INITIAL);
+    pixel(37, 35, 0xdce7de);
+    click(76, 35);
+    pixel(100, 35, PRESSED_ONCE);
+    pixel(76, 35, 0xffffff);
+    pixel(141, 80, INITIAL);
+    pixel(162, 71, 0xffffff);
+    click(141, 80);
+    pixel(141, 80, PRESSED_ONCE);
+
+    // This point falls outside the orthographic rotation but inside the
+    // nearer edge once the parent's perspective is applied.
+    pixel(228, 75, INITIAL);
+    click(228, 75);
+    pixel(228, 75, PRESSED_ONCE);
+
+    // The collapsed sibling must not cover the clipping button's hit area.
+    click(168, 35);
+    pixel(168, 35, PRESSED_TWICE);
+    pixel(100, 35, 0xffffff);
+    click(100, 35);
+    pixel(100, 35, 0xe8edf1);
+    pixel(37, 35, PRESSED_ONCE);
+}
+
 extern "C" fn test(
     context: *mut c_void,
     window: NonNull<c_void>,
@@ -235,6 +385,7 @@ extern "C" fn test(
     let result = panic::catch_unwind(|| {
         embedded_apps_share_a_window(window, left, right);
         draws_view_decorations(window, left);
+        transform_paint_and_input(window, left);
         draws_positioned_glyphs(window, left);
     });
     let ok = result.is_ok();

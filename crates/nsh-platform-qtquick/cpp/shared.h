@@ -29,10 +29,22 @@ struct Decoration {
     std::uint32_t colors[4];
 };
 
+struct Transform {
+    float matrix[16];
+    float origin[3];
+    std::uint8_t relativeOrigin;
+};
+
+struct VisualStyle {
+    Decoration decoration;
+    // Zero clears the transform; otherwise this is its batch index plus one.
+    std::uint32_t transform;
+};
+
 struct MountOp {
     MountKind kind;
     std::uint8_t flags;
-    std::uint32_t id, parent, before, decoration;
+    std::uint32_t id, parent, before, style;
     Rect rect;
     float opacity;
     const TextPaint *paint;
@@ -95,7 +107,7 @@ void nsh_qt_set_parent(NshSurface *, QQuickItem *);
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);
 void post_to_main_thread(NshSurface *, void *task, void (*call)(void *, void *), void (*drop)(void *));
-bool nsh_qt_apply(NshSurface *, const MountOp *, std::size_t, const Decoration *);
+bool nsh_qt_apply(NshSurface *, const MountOp *, std::size_t, const VisualStyle *, const Transform *);
 void nsh_qt_request_frame(NshSurface *);
 PreparedText *nsh_qt_prepare_text(const Paragraph &);
 void nsh_qt_drop_text(PreparedText *);

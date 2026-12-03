@@ -2,7 +2,10 @@
 
 use std::{ffi::c_void, panic::AssertUnwindSafe, ptr::NonNull};
 
-use nsh_core::{NodeId, Points, geometry::Bounds};
+use nsh_core::{
+    NodeId, Points, ViewStyle,
+    geometry::{Bounds, DefiniteLength, REM_SIZE},
+};
 
 use crate::app::Work;
 
@@ -64,13 +67,55 @@ pub(crate) struct Decoration {
 }
 
 #[repr(C)]
+pub(crate) struct Transform {
+    matrix: [f32; 16],
+    origin: [f32; 3],
+    relative_origin: u8,
+}
+
+impl Transform {
+    pub(crate) fn from_style(style: &ViewStyle) -> Option<Self> {
+        if style.transform.is_identity() {
+            return None;
+        }
+        // Translation fractions have already been resolved by the core.
+        let matrix = style.transform.matrix(|_| None).0.map(|value| value as f32);
+        let origin = style.transform_origin;
+        let mut relative_origin = 0;
+        let mut axis = |length, bit| match length {
+            DefiniteLength::Absolute(length) => length.to_points(REM_SIZE).0,
+            DefiniteLength::Fraction(fraction) => {
+                relative_origin |= bit;
+                fraction.0
+            }
+        };
+        let origin = [axis(origin.x, 1), axis(origin.y, 2), origin.z.0];
+        matrix
+            .iter()
+            .chain(&origin)
+            .all(|value| value.is_finite())
+            .then_some(Self {
+                matrix,
+                origin,
+                relative_origin,
+            })
+    }
+}
+
+#[repr(C)]
+pub(crate) struct VisualStyle {
+    pub(crate) decoration: Decoration,
+    pub(crate) transform: u32,
+}
+
+#[repr(C)]
 pub(crate) struct MountOp {
     pub(crate) kind: MountKind,
     pub(crate) flags: u8,
     pub(crate) id: NodeId,
     pub(crate) parent: NodeId,
     pub(crate) before: NodeId,
-    pub(crate) decoration: u32,
+    pub(crate) style: u32,
     pub(crate) rect: Rect,
     pub(crate) opacity: f32,
     pub(crate) paint: *const TextPaint,
@@ -84,7 +129,7 @@ impl MountOp {
             id,
             parent: 0,
             before: 0,
-            decoration: 0,
+            style: 0,
             rect: Rect::default(),
             opacity: 1.0,
             paint: std::ptr::null(),
@@ -192,10 +237,23 @@ impl Surface {
         unsafe { post_to_main_thread(self, task, run_work, drop_work) };
     }
 
-    pub(crate) fn apply(self, ops: &[MountOp], decorations: &[Decoration]) -> bool {
-        // SAFETY: This is called on the GUI thread. the operations, decorations and text
+    pub(crate) fn apply(
+        self,
+        ops: &[MountOp],
+        styles: &[VisualStyle],
+        transforms: &[Transform],
+    ) -> bool {
+        // SAFETY: This is called on the GUI thread. the operations, styles, transforms and text
         // paint records stay alive throughout the synchronous call.
-        unsafe { nsh_qt_apply(self, ops.as_ptr(), ops.len(), decorations.as_ptr()) }
+        unsafe {
+            nsh_qt_apply(
+                self,
+                ops.as_ptr(),
+                ops.len(),
+                styles.as_ptr(),
+                transforms.as_ptr(),
+            )
+        }
     }
 
     pub(crate) fn request_frame(self) {
@@ -263,7 +321,8 @@ unsafe extern "C" {
         surface: Surface,
         ops: *const MountOp,
         len: usize,
-        decorations: *const Decoration,
+        styles: *const VisualStyle,
+        transforms: *const Transform,
     ) -> bool;
     fn nsh_qt_request_frame(surface: Surface);
     pub(crate) fn nsh_qt_prepare_text(paragraph: &Paragraph) -> *mut PreparedText;
