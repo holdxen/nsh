@@ -310,8 +310,8 @@ impl Windows {
                     .unwrap_or(-1);
                 unsafe { bridge::nsh_qt_window_center(host.raw, display) };
             }
-            WindowRequest::RequestAttention { .. } => {
-                log::debug!("window request {request:?} is not supported by Qt Quick yet");
+            WindowRequest::RequestAttention { critical } => {
+                unsafe { bridge::nsh_qt_window_attention(host.raw, *critical) };
             }
         }
         if let Some(bar) = bar_event {

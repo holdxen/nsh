@@ -14,6 +14,10 @@
 #include <QThread>
 #include <QTimer>
 #include <QTransform>
+#ifdef Q_OS_MAC
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -764,6 +768,23 @@ Bytes nsh_qt_screenshot(NshSurface *surface) {
 
 void nsh_qt_drop_bytes(const std::uint8_t *data) {
     delete[] data;
+}
+
+void nsh_qt_window_attention(NshWindow *window, bool critical) {
+    (void)window;
+#ifdef Q_OS_MAC
+    // NSApplication's requestUserAttention: NSCriticalRequest is 0 and
+    // NSInformationalRequest is 10; no Qt API covers this on macOS.
+    id cls = reinterpret_cast<id>(objc_getClass("NSApplication"));
+    id app = reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(
+        cls, sel_registerName("sharedApplication"));
+    if (app)
+        reinterpret_cast<void (*)(id, SEL, int)>(objc_msgSend)(
+            app, sel_registerName("requestUserAttention:"), critical ? 0 : 10);
+#else
+    Q_UNUSED(window);
+    Q_UNUSED(critical);
+#endif
 }
 
 SurfaceMetrics nsh_qt_metrics(const NshSurface *surface) {

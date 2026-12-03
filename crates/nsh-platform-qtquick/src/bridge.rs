@@ -463,6 +463,7 @@ unsafe extern "C" {
     pub(crate) fn nsh_qt_window_set_transient(window: Window, parent: Option<Window>, modal: bool);
     pub(crate) fn nsh_qt_window_set_frame(window: Window, system_frame: bool);
     pub(crate) fn nsh_qt_window_center(window: Window, display: i32);
+    pub(crate) fn nsh_qt_window_attention(window: Window, critical: bool);
     #[cfg(feature = "dev")]
     pub(crate) fn nsh_qt_bounds(
         surface: Surface,

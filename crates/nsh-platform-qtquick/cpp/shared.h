@@ -165,6 +165,7 @@ void nsh_qt_window_set_transient(NshWindow *, NshWindow *parent, bool modal);
 void nsh_qt_window_set_frame(NshWindow *, bool systemFrame);
 // `display` indexes QGuiApplication::screens(); negative is the primary one.
 void nsh_qt_window_center(NshWindow *, int display);
+void nsh_qt_window_attention(NshWindow *, bool critical);
 
 // Test-agent hooks. Bounds are a mounted view's unclipped box in surface
 // coordinates; pointer kinds are 1 down, 2 move, 3 up, 4 cancel. Key kinds
