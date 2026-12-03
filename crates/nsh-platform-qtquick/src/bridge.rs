@@ -538,6 +538,8 @@ unsafe extern "C" {
     pub(crate) fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
     fn nsh_qt_clear(surface: Surface);
     pub(crate) fn nsh_qt_set_focus(surface: Surface, id: NodeId);
+    pub(crate) fn nsh_qt_window_action(surface: Surface, action: u8);
+    pub(crate) fn nsh_qt_key_with_modifiers(surface: Surface, key: Bytes, modifiers: u8, kind: u8);
     pub(crate) fn nsh_qt_input_value(surface: Surface, id: NodeId, text: Bytes, count: u32);
     pub(crate) fn nsh_qt_input_content(surface: Surface, id: NodeId, content: Rect);
     pub(crate) fn nsh_qt_input_select_all(surface: Surface, id: NodeId);

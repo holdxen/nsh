@@ -4,7 +4,7 @@ use std::{ffi::c_void, sync::Arc};
 
 use nsh_core::{
     BorderStyle, Command, EdgeInsets, Effects, EventKind, EventMask, EventPayload, GradientKind,
-    MountBatch, MountItem, NodeId, PointerEvents, PressEvent, ViewKind,
+    MountBatch, MountItem, NodeId, PayloadValue, PointerEvents, PressEvent, ViewKind,
     canvas::{CanvasGradient, GradientShape},
     geometry::{Bounds, Point, Points, Size, point, px},
     input::{self, Press},
@@ -338,7 +338,58 @@ impl Mounter {
             })));
             return;
         }
-        if id == nsh_core::ROOT_ID {
+        use nsh_core::desktop::MenuRole;
+        if let DesktopCommand::PerformMenuRole(role) = &**desktop {
+            match role {
+                MenuRole::HideOthers | MenuRole::ShowAll => {
+                    log::debug!("menu role {role:?} is macOS-only");
+                }
+                MenuRole::About => control.dispatch_event(
+                    nsh_core::ROOT_ID,
+                    EventKind::Menu,
+                    EventPayload::Map(vec![("id", PayloadValue::Number(0.0))]),
+                ),
+                MenuRole::Quit | MenuRole::Close => {
+                    surface.post(Work::Gui(Box::new(move || unsafe {
+                        bridge::nsh_qt_window_action(surface, 0)
+                    })));
+                }
+                MenuRole::Hide | MenuRole::Minimize => {
+                    surface.post(Work::Gui(Box::new(move || unsafe {
+                        bridge::nsh_qt_window_action(surface, 1)
+                    })));
+                }
+                MenuRole::Zoom => {
+                    surface.post(Work::Gui(Box::new(move || unsafe {
+                        bridge::nsh_qt_window_action(surface, 3)
+                    })));
+                }
+                MenuRole::ToggleFullScreen => {
+                    surface.post(Work::Gui(Box::new(move || unsafe {
+                        bridge::nsh_qt_window_action(surface, 4)
+                    })));
+                }
+                MenuRole::Undo
+                | MenuRole::Redo
+                | MenuRole::Cut
+                | MenuRole::Copy
+                | MenuRole::Paste
+                | MenuRole::SelectAll => {
+                    let key = match role {
+                        MenuRole::Redo => "Z",
+                        MenuRole::Cut => "x",
+                        MenuRole::Copy => "c",
+                        MenuRole::Paste => "v",
+                        MenuRole::SelectAll => "a",
+                        _ => "z",
+                    };
+                    let modifiers = if cfg!(target_os = "macos") { 8 } else { 2 };
+                    surface.post(Work::Gui(Box::new(move || unsafe {
+                        bridge::nsh_qt_key_with_modifiers(surface, key.into(), modifiers, 1);
+                        bridge::nsh_qt_key_with_modifiers(surface, key.into(), modifiers, 2);
+                    })));
+                }
+            }
             return;
         }
         match &**desktop {

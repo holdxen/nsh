@@ -218,6 +218,8 @@ void nsh_qt_set_tray(NshSurface *surface, void *context, Bytes icon, Bytes toolt
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);
 void nsh_qt_set_focus(NshSurface *, std::uint32_t id);
+void nsh_qt_window_action(NshSurface *, std::uint8_t action);
+void nsh_qt_key_with_modifiers(NshSurface *, Bytes key, std::uint8_t modifiers, std::uint8_t kind);
 std::uint32_t nsh_qt_focused(const NshSurface *);
 void nsh_qt_input_value(NshSurface *, std::uint32_t id, Bytes text, std::uint32_t count);
 void nsh_qt_input_content(NshSurface *, std::uint32_t id, Rect content);

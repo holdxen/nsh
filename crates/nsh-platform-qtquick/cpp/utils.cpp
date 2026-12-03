@@ -454,6 +454,12 @@ public:
             method->update(Qt::ImEnabled | Qt::ImCursorRectangle);
     }
 
+    void injectKeyWithModifiers(Bytes key, std::uint8_t modifiers, std::uint8_t kind) {
+        if (!focused)
+            return;
+        callbacks.key(context, this, focused->id, key, modifiers, false, kind);
+    }
+
     void inputComposing(NshInputItem *item, const QString &text) {
         if (!callbacks.input_composing)
             return;
@@ -1315,6 +1321,35 @@ SurfaceMetrics nsh_qt_metrics(const NshSurface *surface) {
 
 void nsh_qt_clear(NshSurface *surface) {
     surface->clear();
+}
+
+void nsh_qt_window_action(NshSurface *surface, std::uint8_t action) {
+    if (!surface || !surface->window())
+        return;
+    auto *window = surface->window();
+    switch (action) {
+    case 0: window->close(); break;
+    case 1: window->showMinimized(); break;
+    case 2: window->hide(); break;
+    case 3:
+        window->setWindowState(window->windowState() & Qt::WindowMaximized
+                                   ? Qt::WindowNoState
+                                   : Qt::WindowMaximized);
+        break;
+    case 4:
+        window->setWindowState(window->windowState() & Qt::WindowFullScreen
+                                   ? Qt::WindowNoState
+                                   : Qt::WindowFullScreen);
+        break;
+    default: break;
+    }
+}
+
+void nsh_qt_key_with_modifiers(NshSurface *surface, Bytes key, std::uint8_t modifiers,
+                               std::uint8_t kind) {
+    if (!surface)
+        return;
+    surface->injectKeyWithModifiers(key, modifiers, kind);
 }
 
 void nsh_qt_set_focus(NshSurface *surface, std::uint32_t id) {
