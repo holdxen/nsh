@@ -33,6 +33,7 @@ struct Interaction {
     focusable: Option<bool>,
     input: bool,
     key_capture: nsh_core::KeyCapture,
+    parent: NodeId,
     size: Size<Points>,
     gradients: Option<Arc<Effects>>,
     image: crate::image::ImageState,
@@ -58,6 +59,8 @@ pub(crate) struct Mounter {
     focused: NodeId,
     /// Mount order of views that may be Tab stops.
     focus_order: Vec<NodeId>,
+    /// Roots of open modal scenes; Tab stays in the topmost one.
+    modals: Vec<NodeId>,
     /// The roots of the app's windows of its own (`<Window>`, `Window.open`)
     /// that are open. They share the surface, so each fills it.
     windows: Vec<NodeId>,
@@ -81,6 +84,27 @@ impl Mounter {
         self.interactions
             .get(id as usize)
             .is_some_and(|item| item.tracks_focus)
+    }
+
+    /// Whether `id` is inside the focus scope (the topmost open modal,
+    /// or the root view when none is open).
+    fn in_scope(&self, id: NodeId, scope: NodeId) -> bool {
+        let mut at = id;
+        loop {
+            if at == scope {
+                return true;
+            }
+            if at == nsh_core::ROOT_ID {
+                return false;
+            }
+            let Some(parent) = self.interactions.get(at as usize).map(|item| item.parent) else {
+                return false;
+            };
+            if parent == 0 {
+                return false;
+            }
+            at = parent;
+        }
     }
 
     /// Whether `id` is a stop of the keyboard focus chain.
@@ -107,9 +131,17 @@ impl Mounter {
 
     /// The next (or previous) Tab stop, wrapping around.
     pub(crate) fn focus_next(&self, backward: bool) -> Option<NodeId> {
+        let scope = self
+            .modals
+            .iter()
+            .copied()
+            .rev()
+            .find(|id| self.interactions.get(*id as usize).is_some())
+            .unwrap_or(nsh_core::ROOT_ID);
         let stops: Vec<_> = self
             .focus_order
             .iter()
+            .filter(|&&id| self.in_scope(id, scope))
             .filter_map(|&id| self.focus_stop(id))
             .collect();
         if stops.is_empty() {
@@ -227,6 +259,10 @@ impl Mounter {
         for item in &batch.items {
             let op = match item {
                 MountItem::Create { id, kind } => {
+                    self.interaction(*id).parent = 0;
+                    if *kind == ViewKind::Modal && !self.modals.contains(id) {
+                        self.modals.push(*id);
+                    }
                     if *id != nsh_core::ROOT_ID && !self.focus_order.contains(id) {
                         self.focus_order.push(*id);
                     }
@@ -242,16 +278,20 @@ impl Mounter {
                     parent,
                     child,
                     before,
-                } => MountOp {
-                    parent: *parent,
-                    before: before.unwrap_or(0),
-                    ..MountOp::new(Kind::Insert, *child)
-                },
+                } => {
+                    self.interaction(*child).parent = *parent;
+                    MountOp {
+                        parent: *parent,
+                        before: before.unwrap_or(0),
+                        ..MountOp::new(Kind::Insert, *child)
+                    }
+                }
                 MountItem::Remove { id } => MountOp::new(Kind::Remove, *id),
                 MountItem::Delete { id } => {
                     *self.interaction(*id) = Interaction::default();
                     self.windows.retain(|window| window != id);
                     self.focus_order.retain(|stop| stop != id);
+                    self.modals.retain(|modal| modal != id);
                     session.with_windows(|windows| windows.remove(control, *id));
                     MountOp::new(Kind::Delete, *id)
                 }
