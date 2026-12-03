@@ -32,6 +32,7 @@ struct Interaction {
     tracks_focus: bool,
     focusable: Option<bool>,
     input: bool,
+    key_capture: nsh_core::KeyCapture,
     size: Size<Points>,
     gradients: Option<Arc<Effects>>,
     image: crate::image::ImageState,
@@ -87,6 +88,21 @@ impl Mounter {
         let item = self.interactions.get(id as usize)?;
         let takes_press = item.events.contains(EventKind::Press);
         (!item.disabled && (item.input || item.focusable.unwrap_or(takes_press))).then_some(id)
+    }
+
+    /// Whether the focused view's mounted props consume this Tab themselves.
+    pub(crate) fn captures_tab(&self, id: NodeId, shift: bool) -> bool {
+        let Some(item) = self.interactions.get(id as usize) else {
+            return false;
+        };
+        let stroke = nsh_core::keymap::Keystroke {
+            key: nsh_core::keymap::Key::Tab,
+            modifiers: nsh_core::keymap::Modifiers {
+                shift,
+                ..Default::default()
+            },
+        };
+        item.key_capture.captures_key(Some(&stroke))
     }
 
     /// The next (or previous) Tab stop, wrapping around.
@@ -447,6 +463,7 @@ impl Mounter {
                     let cx = self.interaction(*id);
                     cx.disabled = props.accessibility.state.disabled;
                     cx.focusable = props.focusable;
+                    cx.key_capture = props.key_capture.clone();
                     cx.hit_slop = props.hit_slop;
                     let flags = match props.pointer_events {
                         PointerEvents::None => 1,
