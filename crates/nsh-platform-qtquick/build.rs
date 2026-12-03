@@ -8,10 +8,15 @@ fn main() {
         for header in ["cpp/utils.h", "cpp/shared.h", "cpp/nsh_text_item.h"] {
             println!("cargo::rerun-if-changed={header}");
         }
-        CxxQtBuilder::new()
+        let builder = CxxQtBuilder::new()
             .qt_module("Gui")
             .qt_module("Quick")
-            .cpp_files(["cpp/utils.cpp", "cpp/nsh_text_item.cpp"])
-            .build();
+            .cpp_files(["cpp/utils.cpp", "cpp/nsh_text_item.cpp"]);
+        #[cfg(feature = "qt-test")]
+        let builder = builder
+            .qt_module("Qml")
+            .qt_module("Test")
+            .cpp_file("tests/qtquick/host.cpp");
+        builder.build();
     }
 }

@@ -13,8 +13,8 @@ use nsh_core::{
 use nsh_engine::EngineControl;
 
 use crate::{
-    Session,
-    bridge::{Hit, MountKind as Kind, MountOp, PointerEvent, Rect, Window},
+    app::Session,
+    bridge::{Hit, MountKind as Kind, MountOp, PointerEvent, Rect, Surface},
     text::Raster,
 };
 
@@ -43,7 +43,7 @@ impl Mounter {
         &mut self.interactions[index]
     }
 
-    pub(crate) fn apply(&mut self, window: Window, control: &EngineControl, batch: &MountBatch) {
+    pub(crate) fn apply(&mut self, surface: Surface, control: &EngineControl, batch: &MountBatch) {
         for item in &batch.items {
             let op = match item {
                 MountItem::Create { id, kind } => {
@@ -130,7 +130,7 @@ impl Mounter {
             };
             self.ops.push(op);
         }
-        let cancelled = !self.ops.is_empty() && window.apply(&self.ops);
+        let cancelled = !self.ops.is_empty() && surface.apply(&self.ops);
         self.ops.clear();
         if cancelled
             || self
@@ -231,13 +231,14 @@ fn dispatch(
 pub(crate) extern "C" fn pointer(context: *mut c_void, event: &PointerEvent) -> NodeId {
     // SAFETY: The callback stays on the Qt GUI thread. Qt lends the hit path
     // and the session only for the duration of this callback.
-    let cx = unsafe { &mut *context.cast::<Session>() };
+    let cx = unsafe { &*context.cast::<Session>() };
     let hits = if event.hit_count == 0 {
         &[]
     } else {
         // SAFETY: Qt supplies `hit_count` contiguous hits when it is nonzero.
         unsafe { std::slice::from_raw_parts(event.hits, event.hit_count) }
     };
-    cx.control()
-        .map_or(0, |control| cx.mounter.pointer(&control, event, hits))
+    cx.control().map_or(0, |control| {
+        cx.mounter.borrow_mut().pointer(&control, event, hits)
+    })
 }

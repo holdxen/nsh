@@ -1,7 +1,13 @@
 //! Qt lays out and rasterizes text on the engine thread. Mount batches
 //! share immutable pixels with the scene graph.
 
-use std::{ptr::NonNull, sync::Arc};
+use std::{
+    ptr::NonNull,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
 use nsh_core::{
     AttributedText, FamilyName, Points, Size, TextAlign, TextEngine, TextLayout, font_families,
@@ -10,7 +16,7 @@ use nsh_core::{
 use crate::bridge::{self, Paragraph, PreparedText, TextImage, TextMeasure, TextRun};
 
 pub(crate) struct QtTextEngine {
-    pub(crate) scale: f32,
+    pub(crate) scale: Arc<AtomicU32>,
 }
 
 pub(crate) struct Prepared(NonNull<PreparedText>);
@@ -131,7 +137,13 @@ impl TextEngine for QtTextEngine {
     fn layout(&self, prepared: &Prepared, size: Size<Points>) -> TextLayout {
         // SAFETY: The prepared layout stays on this thread. Qt transfers
         // ownership of the finished image to the returned wrapper.
-        let image = unsafe { bridge::nsh_qt_layout_text(prepared.0, size.width.0, self.scale) };
+        let image = unsafe {
+            bridge::nsh_qt_layout_text(
+                prepared.0,
+                size.width.0,
+                f32::from_bits(self.scale.load(Ordering::Relaxed)),
+            )
+        };
         TextLayout(Arc::new(Raster(
             NonNull::new(image).expect("Qt did not allocate a text image"),
         )))

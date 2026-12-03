@@ -11,6 +11,7 @@ publish.workspace = true
 
 [features]
 qt = ["dep:cxx-qt-build", "dep:log", "dep:nsh-core", "dep:nsh-engine"]
+qt-test = ["qt"]
 
 [dependencies]
 log = { workspace = true, optional = true }
@@ -23,6 +24,12 @@ cxx-qt-build = { workspace = true, optional = true }
 [[example]]
 name = "counter"
 required-features = ["qt"]
+
+[[test]]
+name = "qtquick"
+path = "tests/qtquick/main.rs"
+harness = false
+required-features = ["qt-test"]
 
 [lints]
 workspace = true

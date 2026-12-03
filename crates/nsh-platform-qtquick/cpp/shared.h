@@ -3,7 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
-class NshWindow;
+class NshSurface;
+class QQuickItem;
 struct PreparedText;
 struct TextImage;
 
@@ -46,10 +47,13 @@ struct PointerEvent {
     std::size_t hitCount;
 };
 
-struct WindowCallbacks {
-    bool (*start)(void *, NshWindow *, float, float, float, bool);
-    void (*stop)(void *);
-    void (*resize)(void *, float, float);
+struct SurfaceMetrics {
+    float width, height, scale;
+    bool dark;
+};
+
+struct SurfaceCallbacks {
+    void (*metrics)(void *, SurfaceMetrics);
     void (*frame)(void *);
     std::uint32_t (*pointer)(void *, const PointerEvent &);
 };
@@ -76,11 +80,16 @@ struct TextMeasure {
 };
 
 extern "C" {
-int nsh_qt_run(Bytes title, int width, int height, std::uint32_t root,
-               void *context, WindowCallbacks callbacks);
-void post_to_main_thread(NshWindow *, void *task, void (*call)(void *, void *), void (*drop)(void *));
-bool nsh_qt_apply(NshWindow *, const MountOp *, std::size_t);
-void nsh_qt_request_frame(NshWindow *);
+int nsh_qt_run(Bytes title, int width, int height, void *context,
+               bool (*open)(void *, QQuickItem *), void (*close)(void *));
+NshSurface *nsh_qt_new(std::uint32_t root, void *context, SurfaceCallbacks callbacks);
+void nsh_qt_delete(NshSurface *);
+void nsh_qt_set_parent(NshSurface *, QQuickItem *);
+SurfaceMetrics nsh_qt_metrics(const NshSurface *);
+void nsh_qt_clear(NshSurface *);
+void post_to_main_thread(NshSurface *, void *task, void (*call)(void *, void *), void (*drop)(void *));
+bool nsh_qt_apply(NshSurface *, const MountOp *, std::size_t);
+void nsh_qt_request_frame(NshSurface *);
 PreparedText *nsh_qt_prepare_text(const Paragraph &);
 void nsh_qt_drop_text(PreparedText *);
 TextMeasure nsh_qt_measure_text(PreparedText *, float width);

@@ -4,6 +4,8 @@ use std::{ffi::c_void, panic::AssertUnwindSafe, ptr::NonNull};
 
 use nsh_core::{NodeId, Points, geometry::Bounds};
 
+use crate::app::Work;
+
 #[repr(C)]
 pub(crate) struct Bytes {
     data: *const u8,
@@ -105,12 +107,18 @@ pub(crate) struct PointerEvent {
 }
 
 #[repr(C)]
-pub(crate) struct WindowCallbacks {
-    pub(crate) start: extern "C" fn(*mut c_void, Window, f32, f32, f32, bool) -> bool,
-    pub(crate) stop: extern "C" fn(*mut c_void),
-    pub(crate) resize: extern "C" fn(*mut c_void, f32, f32),
+pub(crate) struct SurfaceCallbacks {
+    pub(crate) metrics: extern "C" fn(*mut c_void, SurfaceMetrics),
     pub(crate) frame: extern "C" fn(*mut c_void),
     pub(crate) pointer: extern "C" fn(*mut c_void, &PointerEvent) -> NodeId,
+}
+
+#[repr(C)]
+pub(crate) struct SurfaceMetrics {
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    pub(crate) scale: f32,
+    pub(crate) dark: bool,
 }
 
 #[repr(C)]
@@ -145,20 +153,34 @@ pub(crate) struct TextMeasure {
 }
 
 #[repr(C)]
-pub(crate) struct NativeWindow {
+pub(crate) struct NativeSurface {
     _private: [u8; 0],
 }
 
 #[repr(transparent)]
 #[derive(Clone, Copy)]
-pub(crate) struct Window(NonNull<NativeWindow>);
+pub(crate) struct Surface(NonNull<NativeSurface>);
 
 // SAFETY: The engine only uses this handle to queue work via Qt's thread-safe
-// invocation. The UI thread joins the engine before destroying the window.
-unsafe impl Send for Window {}
+// invocation. The UI thread joins the engine before destroying the surface.
+unsafe impl Send for Surface {}
 
-impl Window {
-    pub(crate) fn post(self, work: crate::Work) {
+impl Surface {
+    pub(crate) fn from_raw(native: *mut NativeSurface) -> Option<Self> {
+        NonNull::new(native).map(Self)
+    }
+
+    pub(crate) fn metrics(self) -> SurfaceMetrics {
+        // SAFETY: The owner reads these metrics on the GUI thread.
+        unsafe { nsh_qt_metrics(self) }
+    }
+
+    pub(crate) fn clear(self) {
+        // SAFETY: The owner calls this on the GUI thread after joining the engine.
+        unsafe { nsh_qt_clear(self) };
+    }
+
+    pub(crate) fn post(self, work: Work) {
         let task = Box::into_raw(Box::new(Some(work))).cast();
         // SAFETY: Qt owns the task until it runs or its event is discarded.
         unsafe { post_to_main_thread(self, task, run_work, drop_work) };
@@ -171,15 +193,15 @@ impl Window {
     }
 
     pub(crate) fn request_frame(self) {
-        // SAFETY: The GUI thread calls this within the window's lifetime.
+        // SAFETY: The GUI thread calls this within the surface's lifetime.
         unsafe { nsh_qt_request_frame(self) };
     }
 }
 
 extern "C" fn run_work(context: *mut c_void, task: *mut c_void) {
-    // SAFETY: `Window::post` allocated the work and Qt runs it at most once,
-    // with the still-live session pointer of the target window.
-    let work = unsafe { &mut *task.cast::<Option<crate::Work>>() }.take();
+    // SAFETY: `Surface::post` allocated the work and Qt runs it at most once,
+    // with the still-live session pointer of the target surface.
+    let work = unsafe { &mut *task.cast::<Option<Work>>() }.take();
     if let Some(work) = work
         && std::panic::catch_unwind(AssertUnwindSafe(|| work.run(context))).is_err()
     {
@@ -189,7 +211,7 @@ extern "C" fn run_work(context: *mut c_void, task: *mut c_void) {
 
 extern "C" fn drop_work(task: *mut c_void) {
     // SAFETY: Qt's task guard releases the allocation once, even on shutdown.
-    drop(unsafe { Box::from_raw(task.cast::<Option<crate::Work>>()) });
+    drop(unsafe { Box::from_raw(task.cast::<Option<Work>>()) });
 }
 
 #[repr(C)]
@@ -207,18 +229,27 @@ unsafe extern "C" {
         title: Bytes,
         width: i32,
         height: i32,
+        context: *mut c_void,
+        open: extern "C" fn(*mut c_void, NonNull<c_void>) -> bool,
+        close: extern "C" fn(*mut c_void),
+    ) -> i32;
+    pub(crate) fn nsh_qt_new(
         root: NodeId,
         context: *mut c_void,
-        callbacks: WindowCallbacks,
-    ) -> i32;
+        callbacks: SurfaceCallbacks,
+    ) -> *mut NativeSurface;
+    pub(crate) fn nsh_qt_delete(surface: Surface);
+    pub(crate) fn nsh_qt_set_parent(surface: Surface, parent: *mut c_void);
+    fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
+    fn nsh_qt_clear(surface: Surface);
     fn post_to_main_thread(
-        window: Window,
+        surface: Surface,
         task: *mut c_void,
         call: extern "C" fn(*mut c_void, *mut c_void),
         drop: extern "C" fn(*mut c_void),
     );
-    fn nsh_qt_apply(window: Window, ops: *const MountOp, len: usize) -> bool;
-    fn nsh_qt_request_frame(window: Window);
+    fn nsh_qt_apply(surface: Surface, ops: *const MountOp, len: usize) -> bool;
+    fn nsh_qt_request_frame(surface: Surface);
     pub(crate) fn nsh_qt_prepare_text(paragraph: &Paragraph) -> *mut PreparedText;
     pub(crate) fn nsh_qt_drop_text(prepared: NonNull<PreparedText>);
     pub(crate) fn nsh_qt_measure_text(prepared: NonNull<PreparedText>, width: f32) -> TextMeasure;
