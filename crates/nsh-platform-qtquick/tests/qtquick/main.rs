@@ -209,6 +209,43 @@ fn TransformedViews() -> impl IntoElement {
         )
 }
 
+#[component]
+fn GradientView() -> impl IntoElement {
+    let resized = signal(false);
+    view()
+        .flex_1()
+        .bg(rgb(0xffffff))
+        .child(
+            view()
+                .absolute()
+                .left(px(8.0))
+                .top(px(8.0))
+                .w(move || px(if resized.get() { 230.0 } else { 100.0 }))
+                .h(px(70.0))
+                .rounded(px(7.0))
+                .bg(rgb(0xffffff))
+                .bg_linear_to_r()
+                .gradient_from(rgb(0x1e3a8a))
+                .gradient_via(rgb(0x2bb673))
+                .gradient_to(rgb(0xf3c623))
+                .child(
+                    text("Gradient")
+                        .text_size(px(16.0))
+                        .text_color(rgb(0xffffff)),
+                ),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(130.0))
+                .top(px(55.0))
+                .w(px(18.0))
+                .h(px(18.0))
+                .bg(rgb(0x222222))
+                .on_press(move |_: &()| resized.set(true)),
+        )
+}
+
 unsafe extern "C" {
     fn nsh_qt_test_host(
         context: *mut c_void,
@@ -220,6 +257,13 @@ unsafe extern "C" {
     fn nsh_qt_test_move(parent: NonNull<c_void>, x: i32);
     fn nsh_qt_test_ink(window: NonNull<c_void>, x: i32, y: i32, w: i32, h: i32, color: u32)
     -> bool;
+    fn nsh_qt_test_near(
+        window: NonNull<c_void>,
+        x: i32,
+        y: i32,
+        color: u32,
+        tolerance: u32,
+    ) -> bool;
 }
 
 fn embedded_apps_share_a_window(
@@ -376,6 +420,39 @@ fn transform_paint_and_input(window: NonNull<c_void>, parent: NonNull<c_void>) {
     pixel(37, 35, PRESSED_ONCE);
 }
 
+fn gradient_backgrounds(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 270, 90);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<GradientView>()))
+        .unwrap();
+    let near = |x, y, color, tolerance| {
+        // SAFETY: The test runs on the GUI thread with a live window.
+        assert!(unsafe { nsh_qt_test_near(window, x, y, color, tolerance) });
+    };
+    let click = |x, y| {
+        // SAFETY: The Qt test event targets this test's live window.
+        unsafe { nsh_qt_test_click(window, x, y) };
+    };
+    // The card is at (8, 8) in the surface, which starts at (16, 12) in the
+    // window. Its white corner lies outside the rounded gradient edge.
+    near(25, 21, 0xffffff, 2);
+    // The line runs left to right through card-relative x 1, 50 and 99.
+    near(26, 55, 0x1e3a8a, 10);
+    near(75, 55, 0x2bb673, 12);
+    near(123, 55, 0xf3c623, 10);
+    // Beyond the card's right edge only the white root shows.
+    near(130, 43, 0xffffff, 2);
+    // Once it grows, the middle stop stays in the middle and the far stop
+    // reaches the new right edge.
+    click(146, 67);
+    near(140, 55, 0x2bb673, 12);
+    near(253, 55, 0xf3c623, 10);
+}
+
 extern "C" fn test(
     context: *mut c_void,
     window: NonNull<c_void>,
@@ -384,6 +461,7 @@ extern "C" fn test(
 ) -> bool {
     let result = panic::catch_unwind(|| {
         embedded_apps_share_a_window(window, left, right);
+        gradient_backgrounds(window, left);
         draws_view_decorations(window, left);
         transform_paint_and_input(window, left);
         draws_positioned_glyphs(window, left);

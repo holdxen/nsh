@@ -141,10 +141,10 @@ public:
             window()->update();
     }
 
-    bool apply(const MountOp *ops, std::size_t count, const VisualStyle *styles, const Transform *transforms) {
+    bool apply(const MountOp *ops, std::size_t count, const VisualStyle *styles, const Transform *transforms, Gradients gradients) {
         const auto previousPress = pressed;
         for (std::size_t i = 0; i < count; ++i)
-            apply(ops[i], styles, transforms);
+            apply(ops[i], styles, transforms, gradients);
         if (pressed) {
             const auto *item = node(pressed);
             if (!item || !isAncestorOf(item) || !item->isVisible())
@@ -212,7 +212,7 @@ private:
         item.reparentTo(nullptr);
     }
 
-    void apply(const MountOp &op, const VisualStyle *styles, const Transform *transforms) {
+    void apply(const MountOp &op, const VisualStyle *styles, const Transform *transforms, Gradients gradients) {
         if (op.kind == MountKind::View || op.kind == MountKind::Text) {
             if (op.id == root || node(op.id))
                 return;
@@ -266,6 +266,9 @@ private:
             item->setVisible(!(op.flags & 2));
             break;
         }
+        case MountKind::Gradients:
+            item->setGradients(op.before ? gradients.layers + op.style : nullptr, op.before, gradients.stops);
+            break;
         case MountKind::Content:
             if (auto *text = dynamic_cast<NshTextItem *>(item))
                 text->setContent(op.paint, {r.x, r.y});
@@ -370,8 +373,8 @@ void post_to_main_thread(NshSurface *surface, void *task, void (*call)(void *, v
     }, Qt::QueuedConnection);
 }
 
-bool nsh_qt_apply(NshSurface *surface, const MountOp *ops, std::size_t count, const VisualStyle *styles, const Transform *transforms) {
-    return surface->apply(ops, count, styles, transforms);
+bool nsh_qt_apply(NshSurface *surface, const MountOp *ops, std::size_t count, const VisualStyle *styles, const Transform *transforms, Gradients gradients) {
+    return surface->apply(ops, count, styles, transforms, gradients);
 }
 
 void nsh_qt_request_frame(NshSurface *surface) {

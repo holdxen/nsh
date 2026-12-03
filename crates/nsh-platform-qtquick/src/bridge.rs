@@ -56,6 +56,7 @@ pub(crate) enum MountKind {
     Content,
     Pointer,
     Overflow,
+    Gradients,
 }
 
 #[repr(C)]
@@ -135,6 +136,28 @@ impl MountOp {
             paint: std::ptr::null(),
         }
     }
+}
+
+#[repr(C)]
+pub(crate) struct GradientLayer {
+    pub(crate) x1: f32,
+    pub(crate) y1: f32,
+    pub(crate) x2: f32,
+    pub(crate) y2: f32,
+    pub(crate) first_stop: u32,
+    pub(crate) stop_count: u32,
+}
+
+#[repr(C)]
+pub(crate) struct GradientStop {
+    pub(crate) position: f32,
+    pub(crate) color: u32,
+}
+
+#[repr(C)]
+struct Gradients {
+    layers: *const GradientLayer,
+    stops: *const GradientStop,
 }
 
 #[repr(C)]
@@ -242,8 +265,10 @@ impl Surface {
         ops: &[MountOp],
         styles: &[VisualStyle],
         transforms: &[Transform],
+        layers: &[GradientLayer],
+        stops: &[GradientStop],
     ) -> bool {
-        // SAFETY: This is called on the GUI thread. the operations, styles, transforms and text
+        // SAFETY: This is called on the GUI thread. The operations, styles, transforms and text
         // paint records stay alive throughout the synchronous call.
         unsafe {
             nsh_qt_apply(
@@ -252,6 +277,10 @@ impl Surface {
                 ops.len(),
                 styles.as_ptr(),
                 transforms.as_ptr(),
+                Gradients {
+                    layers: layers.as_ptr(),
+                    stops: stops.as_ptr(),
+                },
             )
         }
     }
@@ -323,6 +352,7 @@ unsafe extern "C" {
         len: usize,
         styles: *const VisualStyle,
         transforms: *const Transform,
+        gradients: Gradients,
     ) -> bool;
     fn nsh_qt_request_frame(surface: Surface);
     pub(crate) fn nsh_qt_prepare_text(paragraph: &Paragraph) -> *mut PreparedText;

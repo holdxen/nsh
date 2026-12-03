@@ -1,11 +1,12 @@
 //! Lowers each ordered mount batch to one call into Qt Quick.
 
-use std::ffi::c_void;
+use std::{ffi::c_void, sync::Arc};
 
 use nsh_core::{
-    BorderStyle, EdgeInsets, EventKind, EventMask, EventPayload, MountBatch, MountItem, NodeId,
-    PointerEvents, PressEvent, ViewKind,
-    geometry::{Point, Points, Size, point, px},
+    BorderStyle, EdgeInsets, Effects, EventKind, EventMask, EventPayload, GradientKind, MountBatch,
+    MountItem, NodeId, PointerEvents, PressEvent, ViewKind,
+    canvas::{CanvasGradient, GradientShape},
+    geometry::{Bounds, Point, Points, Size, point, px},
     input::{self, Press},
     keymap::Modifiers,
     tailwind::state::PRESSED,
@@ -15,8 +16,8 @@ use nsh_engine::EngineControl;
 use crate::{
     app::Session,
     bridge::{
-        Decoration, Hit, MountKind as Kind, MountOp, PointerEvent, Rect, Surface, Transform,
-        VisualStyle,
+        Decoration, GradientLayer, GradientStop, Hit, MountKind as Kind, MountOp, PointerEvent,
+        Rect, Surface, Transform, VisualStyle,
     },
     text::Paint,
 };
@@ -27,6 +28,8 @@ struct Interaction {
     hit_slop: EdgeInsets,
     disabled: bool,
     tracks_pressed: bool,
+    size: Size<Points>,
+    gradients: Option<Arc<Effects>>,
 }
 
 #[derive(Default)]
@@ -34,6 +37,8 @@ pub(crate) struct Mounter {
     ops: Vec<MountOp>,
     styles: Vec<VisualStyle>,
     transforms: Vec<Transform>,
+    layers: Vec<GradientLayer>,
+    stops: Vec<GradientStop>,
     interactions: Vec<Interaction>,
     press: Option<Press<NodeId>>,
 }
@@ -74,16 +79,37 @@ impl Mounter {
                     *self.interaction(*id) = Interaction::default();
                     MountOp::new(Kind::Delete, *id)
                 }
-                MountItem::Frame { id, frame } => MountOp {
-                    rect: (*frame).into(),
-                    ..MountOp::new(Kind::Frame, *id)
-                },
+                MountItem::Frame { id, frame } => {
+                    let item = self.interaction(*id);
+                    let size_changed = item.size != frame.size;
+                    item.size = frame.size;
+                    if size_changed && item.gradients.is_some() {
+                        self.update_gradients(*id);
+                    }
+                    MountOp {
+                        rect: (*frame).into(),
+                        ..MountOp::new(Kind::Frame, *id)
+                    }
+                }
                 MountItem::Overflow { id, extent } => MountOp {
                     flags: u8::from(extent.is_some()),
                     rect: extent.map(Rect::from).unwrap_or_default(),
                     ..MountOp::new(Kind::Overflow, *id)
                 },
                 MountItem::ViewStyle { id, style } => {
+                    let gradients = style.effects.as_ref().filter(|effects| {
+                        effects
+                            .background_images
+                            .iter()
+                            .any(|gradient| is_linear(gradient.kind))
+                    });
+                    let item = self.interaction(*id);
+                    if item.gradients.as_ref().map(|e| &e.background_images)
+                        != gradients.map(|e| &e.background_images)
+                    {
+                        item.gradients = gradients.cloned();
+                        self.update_gradients(*id);
+                    }
                     let index = self.styles.len() as u32;
                     let transform = Transform::from_style(style).map_or(0, |transform| {
                         self.transforms.push(transform);
@@ -157,11 +183,19 @@ impl Mounter {
             };
             self.ops.push(op);
         }
-        let cancelled =
-            !self.ops.is_empty() && surface.apply(&self.ops, &self.styles, &self.transforms);
+        let cancelled = !self.ops.is_empty()
+            && surface.apply(
+                &self.ops,
+                &self.styles,
+                &self.transforms,
+                &self.layers,
+                &self.stops,
+            );
         self.ops.clear();
         self.styles.clear();
         self.transforms.clear();
+        self.layers.clear();
+        self.stops.clear();
         if cancelled
             || self
                 .press
@@ -170,6 +204,55 @@ impl Mounter {
         {
             self.cancel_press(control);
         }
+    }
+
+    fn update_gradients(&mut self, id: NodeId) {
+        let item = &self.interactions[id as usize];
+        let first = self.layers.len();
+        if let Some(effects) = &item.gradients
+            && item.size.width > Points::ZERO
+            && item.size.height > Points::ZERO
+        {
+            let area = Bounds::new(Point::default(), item.size);
+            for gradient in effects
+                .background_images
+                .iter()
+                .filter(|g| is_linear(g.kind))
+            {
+                let Some(gradient) = CanvasGradient::from_css(gradient, area) else {
+                    continue;
+                };
+                let GradientShape::Linear { start, end } = gradient.shape else {
+                    continue;
+                };
+                if gradient.stops.is_empty() {
+                    continue;
+                }
+                self.layers.push(GradientLayer {
+                    x1: start.x.0,
+                    y1: start.y.0,
+                    x2: end.x.0,
+                    y2: end.y.0,
+                    first_stop: self.stops.len() as u32,
+                    stop_count: gradient.stops.len() as u32,
+                });
+                self.stops
+                    .extend(
+                        gradient
+                            .stops
+                            .into_iter()
+                            .map(|(position, color)| GradientStop {
+                                position: position.0,
+                                color: color.0,
+                            }),
+                    );
+            }
+        }
+        self.ops.push(MountOp {
+            style: first as u32,
+            before: (self.layers.len() - first) as u32,
+            ..MountOp::new(Kind::Gradients, id)
+        });
     }
 
     fn cancel_press(&mut self, control: &EngineControl) {
@@ -237,6 +320,13 @@ impl Mounter {
         }
         0
     }
+}
+
+fn is_linear(kind: GradientKind) -> bool {
+    !matches!(
+        kind,
+        GradientKind::Radial { .. } | GradientKind::Conic { .. }
+    )
 }
 
 fn dispatch(

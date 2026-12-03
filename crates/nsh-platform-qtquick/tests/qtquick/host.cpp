@@ -73,6 +73,26 @@ extern "C" void nsh_qt_test_move(QQuickItem *item, int x) {
     item->setX(x);
 }
 
+extern "C" bool nsh_qt_test_near(QQuickWindow *window, int x, int y, QRgb color, unsigned tolerance) {
+    const bool matched = QTest::qWaitFor([&] {
+        const auto image = window->grabWindow();
+        const auto scale = image.devicePixelRatio();
+        const QPoint pixel(x * scale, y * scale);
+        if (!image.valid(pixel))
+            return false;
+        const auto actual = image.pixelColor(pixel);
+        return std::abs(actual.red() - qRed(color)) <= int(tolerance)
+            && std::abs(actual.green() - qGreen(color)) <= int(tolerance)
+            && std::abs(actual.blue() - qBlue(color)) <= int(tolerance);
+    }, 1500);
+    if (!matched) {
+        const auto actual = window->grabWindow().pixelColor(QPoint(x, y) * window->devicePixelRatio());
+        qWarning() << "Pixel" << QPoint(x, y) << "expected near" << QColor::fromRgb(color).name()
+                   << "got" << actual.name();
+    }
+    return matched;
+}
+
 extern "C" bool nsh_qt_test_ink(QQuickWindow *window, int x, int y, int w, int h, QRgb color) {
     const bool matched = QTest::qWaitFor([&] {
         const auto image = window->grabWindow();
@@ -90,7 +110,7 @@ extern "C" bool nsh_qt_test_ink(QQuickWindow *window, int x, int y, int w, int h
             }
         }
         return false;
-    }, 3000);
+    }, 1500);
     if (!matched)
         qWarning() << "Missing text ink in" << QRect(x, y, w, h) << "for" << Qt::hex << color;
     return matched;

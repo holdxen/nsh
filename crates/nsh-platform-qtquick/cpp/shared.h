@@ -20,7 +20,7 @@ struct Rect {
 };
 
 enum class MountKind : std::uint8_t {
-    View, Text, Insert, Remove, Delete, Frame, Style, Content, Pointer, Overflow,
+    View, Text, Insert, Remove, Delete, Frame, Style, Content, Pointer, Overflow, Gradients,
 };
 
 struct Decoration {
@@ -48,6 +48,21 @@ struct MountOp {
     Rect rect;
     float opacity;
     const TextPaint *paint;
+};
+
+struct GradientLayer {
+    float x1, y1, x2, y2;
+    std::uint32_t firstStop, stopCount;
+};
+
+struct GradientStop {
+    float position;
+    std::uint32_t color;
+};
+
+struct Gradients {
+    const GradientLayer *layers;
+    const GradientStop *stops;
 };
 
 struct Hit {
@@ -107,7 +122,7 @@ void nsh_qt_set_parent(NshSurface *, QQuickItem *);
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);
 void post_to_main_thread(NshSurface *, void *task, void (*call)(void *, void *), void (*drop)(void *));
-bool nsh_qt_apply(NshSurface *, const MountOp *, std::size_t, const VisualStyle *, const Transform *);
+bool nsh_qt_apply(NshSurface *, const MountOp *, std::size_t, const VisualStyle *, const Transform *, Gradients);
 void nsh_qt_request_frame(NshSurface *);
 PreparedText *nsh_qt_prepare_text(const Paragraph &);
 void nsh_qt_drop_text(PreparedText *);

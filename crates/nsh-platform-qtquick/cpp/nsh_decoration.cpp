@@ -2,6 +2,8 @@
 
 #include <QMatrix4x4>
 #include <QPainter>
+#include <QPainterPath>
+#include <QQuickPaintedItem>
 #include <QPolygonF>
 #include <QQuickWindow>
 #include <QSGRectangleNode>
@@ -334,6 +336,67 @@ private:
     const bool border;
 };
 
+// Qt's painter composites the gradient layers into one scene graph item.
+class NshGradient : public QQuickPaintedItem {
+public:
+    explicit NshGradient(QQuickItem *parent) : QQuickPaintedItem(parent) {
+        setZ(-1);
+        setSize(parent->size());
+    }
+
+    void setLayers(const GradientLayer *layers, std::size_t count, const GradientStop *stops) {
+        brushes.clear();
+        brushes.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto &layer = layers[i];
+            QLinearGradient brush(layer.x1, layer.y1, layer.x2, layer.y2);
+            QGradientStops colors;
+            colors.reserve(layer.stopCount);
+            for (std::uint32_t j = 0; j < layer.stopCount; ++j) {
+                const auto &stop = stops[layer.firstStop + j];
+                colors.append({stop.position, nshColor(stop.color)});
+            }
+            brush.setStops(colors);
+            brushes.emplace_back(brush);
+        }
+        update();
+    }
+
+    void setStyle(const Decoration &style) {
+        if (style.background == decoration.background
+            && std::equal(std::begin(style.radii), std::end(style.radii), decoration.radii))
+            return;
+        decoration = style;
+        update();
+    }
+
+    void paint(QPainter *painter) override {
+        const auto rect = boundingRect();
+        painter->fillRect(rect, nshColor(decoration.background));
+        // CSS lists the topmost layer first.
+        for (auto it = brushes.rbegin(); it != brushes.rend(); ++it)
+            painter->fillRect(rect, *it);
+
+        if (std::any_of(std::begin(decoration.radii), std::end(decoration.radii), [](float r) { return r > 0; })) {
+            const auto shape = outerShape(rect, decoration);
+            const auto scale = window()->effectiveDevicePixelRatio();
+            const Outline outline(shape, subdivisions(shape, scale));
+            // Mask once after compositing to keep the same edge coverage
+            // when more than one translucent layer meets a rounded corner.
+            QPainterPath outside;
+            outside.addRect(rect);
+            outside.addPolygon(outline.polygon());
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->setCompositionMode(QPainter::CompositionMode_DestinationOut);
+            painter->fillPath(outside, Qt::black);
+        }
+    }
+
+private:
+    Decoration decoration{};
+    std::vector<QBrush> brushes;
+};
+
 NshItem::NshItem(std::uint32_t id) : id(id) {}
 
 void NshItem::setDecoration(const Decoration &style) {
@@ -344,17 +407,38 @@ void NshItem::setDecoration(const Decoration &style) {
             break;
         }
     }
-    auto set = [this, &style](NshDecoration *&layer, bool visible, bool over) {
-        if (!visible) {
-            delete std::exchange(layer, nullptr);
-            return;
-        }
-        if (!layer)
-            layer = new NshDecoration(this, over);
-        layer->setStyle(style);
-    };
-    set(background, style.background & 0xff, false);
-    set(border, hasBorder, true);
+    decoration = style;
+    updateBackground();
+    if (hasBorder) {
+        if (!border)
+            border = new NshDecoration(this, true);
+        border->setStyle(style);
+    } else {
+        delete std::exchange(border, nullptr);
+    }
+}
+
+void NshItem::setGradients(const GradientLayer *layers, std::size_t count, const GradientStop *stops) {
+    if (count) {
+        if (!gradient)
+            gradient = new NshGradient(this);
+        gradient->setLayers(layers, count, stops);
+    } else {
+        delete std::exchange(gradient, nullptr);
+    }
+    updateBackground();
+}
+
+void NshItem::updateBackground() {
+    if (gradient || !(decoration.background & 0xff)) {
+        delete std::exchange(background, nullptr);
+        if (gradient)
+            gradient->setStyle(decoration);
+    } else {
+        if (!background)
+            background = new NshDecoration(this, false);
+        background->setStyle(decoration);
+    }
 }
 
 void NshItem::geometryChange(const QRectF &geometry, const QRectF &oldGeometry) {
@@ -366,4 +450,6 @@ void NshItem::geometryChange(const QRectF &geometry, const QRectF &oldGeometry) 
         background->setSize(geometry.size());
     if (border)
         border->setSize(geometry.size());
+    if (gradient)
+        gradient->setSize(geometry.size());
 }

@@ -6,6 +6,7 @@
 
 class NshDecoration;
 class NshTransform;
+class NshGradient;
 
 QColor nshColor(std::uint32_t rgba);
 
@@ -13,6 +14,7 @@ class NshItem : public QQuickItem {
 public:
     explicit NshItem(std::uint32_t id);
     void setDecoration(const Decoration &style);
+    void setGradients(const GradientLayer *layers, std::size_t count, const GradientStop *stops);
     void setTransform(const Transform *style);
     void reparentTo(QQuickItem *parent);
     bool hasTransformedChildren() const;
@@ -33,4 +35,7 @@ private:
     std::size_t transformCount = 0;
     NshDecoration *background = nullptr;
     NshDecoration *border = nullptr;
+    NshGradient *gradient = nullptr;
+    Decoration decoration{};
+    void updateBackground();
 };
