@@ -4122,7 +4122,9 @@ dependencies = [
  "image",
  "log",
  "nsh-core",
+ "nsh-dev",
  "nsh-engine",
+ "ureq",
 ]
 
 [[package]]

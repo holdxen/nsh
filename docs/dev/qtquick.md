@@ -22,12 +22,16 @@ It builds the app with `$NSH build` (the `nsh` that started it) into `.nsh/qtqui
 
 Two crates run bundles the way the other platforms' hosts do:
 
-- `crates/nsh-qtquick-host` is the development host. It builds one program, `nsh-platform-qtquick`, the name the command line finds on `PATH`; `nsh-platform-qtquick run <app>` (the external target's command line) builds with `nsh build` and runs it, and `--bundle <path>` runs a built bundle, with `--trace` and `--window-size WxH`.
+- `crates/nsh-qtquick-host` is the development host. It builds one program, `nsh-platform-qtquick`, the name the command line finds on `PATH`; `nsh-platform-qtquick run <app>` (the external target's command line) builds with `nsh build` and runs it, `dev <app>` follows a dev server, `test <app>` forwards to `nsh test`, and `--bundle <path>` / `--dev-server <url>` run one directly, with `--trace` and `--window-size WxH`.
 - `crates/nsh-qtquick-app` is the release runner: it reads `bundle.nshc` (or `bundle.js`) and `assets/` beside its own executable, which `nsh package` writes there. Its features are `js` (a TSX app; off, it links no QuickJS) and `svg`.
 
 Both call `nsh_platform_qtquick::init_logging()` before loading an app, so startup errors and `--trace` timings go to stderr, and `set_ui_sets(vec![nsh_base::registry()])`, so an app's `nsh/base` imports resolve. An embedding app with its own logger keeps it.
 
-A TSX app renders in the host's window: each open `<Window>` root fills the one Qt surface, which the backend reports with `set_root_size` and follows as the surface resizes. Windows of the app's own share that surface instead of opening separate Qt windows: their moving, resizing and closing as independent windows are still to come. Dev-server hot updates (`nsh dev`) and `nsh test --target` are also still to come.
+A TSX app renders in the host's window: each open `<Window>` root fills the one Qt surface, which the backend reports with `set_root_size` and follows as the surface resizes. Windows of the app's own share that surface instead of opening separate Qt windows: their moving, resizing and closing as independent windows are still to come.
+
+### Development and tests
+
+`nsh dev <app> --target qtquick` starts a dev server with `$NSH dev <app> --server-only` and opens the app in a Qt window; edits to the app arrive as hot updates. `--dev-server ws://host:port/ws` connects to a server that is already running. The `dev` feature of `nsh-platform-qtquick` holds the client and applies bundles and patches on the Qt GUI thread; it is off in ordinary builds. A Qt-native test agent is not wired yet: `nsh test <app> --target qtquick` forwards the test to `$NSH test` without `--target`, so it runs headlessly on the built-in host and gives the same report as any other platform.
 
 ## Embedding
 

@@ -20,6 +20,8 @@ use nsh_core::{
     main_thread::MainThreadTask,
     platform::{ColorScheme, Environment, Idiom, Os},
 };
+#[cfg(feature = "dev")]
+use nsh_dev::DevEvent;
 use nsh_engine::{Engine, EngineConfig, EngineControl, MountSink};
 
 use crate::{
@@ -44,6 +46,10 @@ pub fn set_ui_sets(sets: Vec<nsh_core::element::Registry>) {
 
 thread_local! {
     static UI_SETS: RefCell<Vec<nsh_core::element::Registry>> = RefCell::default();
+}
+
+pub(crate) fn ui_sets() -> Vec<nsh_core::element::Registry> {
+    UI_SETS.with(|ui| ui.borrow().clone())
 }
 
 /// Options for the standalone window, in logical points.
@@ -130,56 +136,22 @@ impl AppView {
 
     /// Starts a single-surface app, replacing the app previously loaded here.
     /// The surface supplies its viewport, desktop environment and header metrics.
-    pub fn load(&mut self, mut config: EngineConfig) -> io::Result<()> {
-        if config.ui_sets.is_empty() {
-            config.ui_sets = UI_SETS.with(|ui| ui.borrow().clone());
-        }
+    pub fn load(&mut self, config: EngineConfig) -> io::Result<()> {
+        self.session.load(config, self.surface)
+    }
+
+    /// Connects to a development server, replacing the current app. Its
+    /// bundles and hot updates arrive on this surface's Qt GUI thread.
+    #[cfg(feature = "dev")]
+    pub fn connect_dev_server(&mut self, url: impl Into<String>) -> io::Result<()> {
         self.stop();
-        let metrics = self.surface.metrics();
-        config.viewport = metrics.size();
-        config.header_heights = NO_NATIVE_HEADER;
-        let env = &mut config.environment;
-        env.os = if cfg!(target_os = "macos") {
-            Os::MacOs
-        } else if cfg!(target_os = "windows") {
-            Os::Windows
-        } else {
-            Os::Linux
-        };
-        env.idiom = Idiom::Desktop;
-        env.platform = Some("qtquick");
-        env.tab_bar = false;
-        env.scheme_links = Some(false);
-        env.clipboard_images = Some(false);
-        metrics.apply(env);
-        self.session.environment.set(*env);
-        self.session
-            .scale
-            .store(env.pixel_ratio.to_bits(), Ordering::Relaxed);
-        self.session.access = match &config.app {
-            nsh_engine::App::Js(bundle) => bundle.policy.access(),
-            nsh_engine::App::Rust(root) => nsh_engine::Policy {
-                declared: root.capabilities_ref().cloned(),
-                ..nsh_engine::Policy::default()
-            }
-            .access(),
-        };
-        let scale = self.session.scale.clone();
-        let engine = Engine::start(config, move || QtTextEngine::new(scale), Sink(self.surface))?;
-        self.session.image_cache = engine.image_cache();
-        self.session.media_files = engine.media_files();
-        *self.session.engine.borrow_mut() = Some(engine);
+        self.session.dev = Some(crate::dev::DevSession::start(url.into(), self.surface)?);
         Ok(())
     }
 
     /// Stops the app and clears its mounted views. The host item can be reused.
     pub fn stop(&mut self) {
-        // Joining the producer before clearing the queue prevents an old app
-        // from posting work to the next app's node table.
-        let engine = self.session.engine.borrow_mut().take();
-        drop(engine);
-        self.surface.clear();
-        self.session.mounter.replace(Mounter::default());
+        self.session.stop(self.surface);
     }
 }
 
@@ -195,6 +167,23 @@ impl Drop for AppView {
 /// Runs a single-surface NSH app in a Qt Quick window until it closes.
 /// Call on the process's main thread before creating a Qt application.
 pub fn run_app(options: AppOptions, config: EngineConfig) -> io::Result<()> {
+    run(options, LaunchKind::Config(Box::new(config)))
+}
+
+/// Runs a Qt window that follows a development server's app, until it closes.
+/// Call on the process's main thread before creating a Qt application.
+#[cfg(feature = "dev")]
+pub fn run_dev(options: AppOptions, url: impl Into<String>) -> io::Result<()> {
+    run(options, LaunchKind::Dev(url.into()))
+}
+
+enum LaunchKind {
+    Config(Box<EngineConfig>),
+    #[cfg(feature = "dev")]
+    Dev(String),
+}
+
+fn run(options: AppOptions, kind: LaunchKind) -> io::Result<()> {
     fn dimension(value: u32) -> io::Result<i32> {
         i32::try_from(value)
             .ok()
@@ -203,7 +192,7 @@ pub fn run_app(options: AppOptions, config: EngineConfig) -> io::Result<()> {
     }
 
     struct Launch {
-        config: Option<EngineConfig>,
+        kind: Option<LaunchKind>,
         view: Option<AppView>,
         error: Option<io::Error>,
     }
@@ -212,13 +201,17 @@ pub fn run_app(options: AppOptions, config: EngineConfig) -> io::Result<()> {
         // SAFETY: The native loop calls this once with the live launch state
         // and its window's content item, both on the GUI thread.
         let cx = unsafe { &mut *context.cast::<Launch>() };
-        let Some(config) = cx.config.take() else {
+        let Some(kind) = cx.kind.take() else {
             return false;
         };
         let result = AppView::new().and_then(|mut view| {
             // SAFETY: The content item belongs to the window of this run.
             unsafe { view.set_parent_item(Some(parent)) };
-            view.load(config)?;
+            match kind {
+                LaunchKind::Config(config) => view.load(*config)?,
+                #[cfg(feature = "dev")]
+                LaunchKind::Dev(url) => view.connect_dev_server(url)?,
+            }
             Ok(view)
         });
         match result {
@@ -241,7 +234,7 @@ pub fn run_app(options: AppOptions, config: EngineConfig) -> io::Result<()> {
     }
 
     let mut launch = Launch {
-        config: Some(config),
+        kind: Some(kind),
         view: None,
         error: None,
     };
@@ -280,6 +273,8 @@ pub(crate) struct Session {
     access: nsh_core::access::Access,
     media_files: Arc<nsh_core::access::MediaFiles>,
     image_cache: Option<nsh_core::image::DiskCache>,
+    #[cfg(feature = "dev")]
+    dev: Option<crate::dev::DevSession>,
 }
 
 impl Default for Session {
@@ -294,11 +289,64 @@ impl Default for Session {
             access: nsh_core::access::Access::all(),
             media_files: Arc::default(),
             image_cache: None,
+            #[cfg(feature = "dev")]
+            dev: None,
         }
     }
 }
 
 impl Session {
+    /// Starts `config` on this surface, replacing the app previously loaded.
+    pub(crate) fn load(&mut self, mut config: EngineConfig, surface: Surface) -> io::Result<()> {
+        if config.ui_sets.is_empty() {
+            config.ui_sets = ui_sets();
+        }
+        self.stop(surface);
+        let metrics = surface.metrics();
+        config.viewport = metrics.size();
+        config.header_heights = NO_NATIVE_HEADER;
+        let env = &mut config.environment;
+        env.os = if cfg!(target_os = "macos") {
+            Os::MacOs
+        } else if cfg!(target_os = "windows") {
+            Os::Windows
+        } else {
+            Os::Linux
+        };
+        env.idiom = Idiom::Desktop;
+        env.platform = Some("qtquick");
+        env.tab_bar = false;
+        env.scheme_links = Some(false);
+        env.clipboard_images = Some(false);
+        metrics.apply(env);
+        self.environment.set(*env);
+        self.scale
+            .store(env.pixel_ratio.to_bits(), Ordering::Relaxed);
+        self.access = match &config.app {
+            nsh_engine::App::Js(bundle) => bundle.policy.access(),
+            nsh_engine::App::Rust(root) => nsh_engine::Policy {
+                declared: root.capabilities_ref().cloned(),
+                ..nsh_engine::Policy::default()
+            }
+            .access(),
+        };
+        let scale = self.scale.clone();
+        let engine = Engine::start(config, move || QtTextEngine::new(scale), Sink(surface))?;
+        self.image_cache = engine.image_cache();
+        self.media_files = engine.media_files();
+        *self.engine.borrow_mut() = Some(engine);
+        Ok(())
+    }
+
+    /// Joins the producer before clearing the queue, so an old app cannot
+    /// post work to the next app's node table. The dev connection stays.
+    pub(crate) fn stop(&mut self, surface: Surface) {
+        let engine = self.engine.borrow_mut().take();
+        drop(engine);
+        surface.clear();
+        self.mounter.replace(Mounter::default());
+    }
+
     pub(crate) fn scale(&self) -> f32 {
         f32::from_bits(self.scale.load(Ordering::Relaxed))
     }
@@ -407,6 +455,8 @@ pub(crate) enum Work {
     RequestFrame,
     Task(MainThreadTask),
     Image(crate::image::Loaded),
+    #[cfg(feature = "dev")]
+    Dev(Box<DevEvent>),
     Wheel {
         id: nsh_core::NodeId,
         dx: f32,
@@ -443,6 +493,19 @@ impl Work {
                 if let (Some(surface), Some(control)) = (cx.surface.get(), cx.control()) {
                     cx.mounter.borrow_mut().image(surface, &control, loaded);
                 }
+            }
+            #[cfg(feature = "dev")]
+            Self::Dev(event) => {
+                // SAFETY: Qt delivers this on the surface's GUI thread, where
+                // the session is not otherwise borrowed.
+                let cx = unsafe { &mut *context.cast::<Session>() };
+                // Take the connection out so its event can replace the app
+                // without two mutable borrows of the session.
+                let mut dev = cx.dev.take();
+                if let Some(dev) = &mut dev {
+                    dev.event(cx, *event);
+                }
+                cx.dev = dev;
             }
         }
     }

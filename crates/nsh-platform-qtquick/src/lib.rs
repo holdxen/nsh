@@ -4,6 +4,8 @@
 
 mod app;
 mod bridge;
+#[cfg(feature = "dev")]
+mod dev;
 mod image;
 mod keys;
 mod log;
@@ -11,5 +13,7 @@ mod mount;
 mod scroll;
 mod text;
 
+#[cfg(feature = "dev")]
+pub use app::run_dev;
 pub use app::{AppOptions, AppSource, AppView, run_app, set_ui_sets};
 pub use log::init_logging;

@@ -13,12 +13,16 @@ publish.workspace = true
 qt = ["dep:cxx-qt-build", "dep:log", "dep:nsh-core", "dep:nsh-engine", "dep:image"]
 # SVG images through the shared rasterizer (`nsh-core` feature `svg`).
 svg = ["nsh-core/svg"]
+# Bundles and hot updates from a development server.
+dev = ["qt", "dep:nsh-dev", "dep:ureq"]
 qt-test = ["qt"]
 
 [dependencies]
 log = { workspace = true, optional = true }
 nsh-core = { workspace = true, optional = true }
 nsh-engine = { workspace = true, features = ["js"], optional = true }
+nsh-dev = { workspace = true, features = ["client"], optional = true }
+ureq = { workspace = true, optional = true }
 image = { workspace = true, features = ["gif", "jpeg", "webp"], optional = true }
 
 [build-dependencies]
