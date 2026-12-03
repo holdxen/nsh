@@ -4121,7 +4121,6 @@ dependencies = [
  "cxx-qt-build",
  "image",
  "log",
- "nsh-base",
  "nsh-core",
  "nsh-engine",
 ]

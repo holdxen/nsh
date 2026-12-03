@@ -10,7 +10,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-qt = ["dep:cxx-qt-build", "dep:log", "dep:nsh-core", "dep:nsh-engine", "dep:nsh-base", "dep:image"]
+qt = ["dep:cxx-qt-build", "dep:log", "dep:nsh-core", "dep:nsh-engine", "dep:image"]
 # SVG images through the shared rasterizer (`nsh-core` feature `svg`).
 svg = ["nsh-core/svg"]
 qt-test = ["qt"]
@@ -19,7 +19,6 @@ qt-test = ["qt"]
 log = { workspace = true, optional = true }
 nsh-core = { workspace = true, optional = true }
 nsh-engine = { workspace = true, features = ["js"], optional = true }
-nsh-base = { workspace = true, optional = true }
 image = { workspace = true, features = ["gif", "jpeg", "webp"], optional = true }
 
 [build-dependencies]
