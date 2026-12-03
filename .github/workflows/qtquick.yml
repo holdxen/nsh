@@ -1,0 +1,131 @@
+name: Qt Quick
+
+# Builds, lints and tests the Qt Quick backend and its hosts. Qt is a
+# system dependency here: cxx-qt-build finds Qt 6 through CMake, and the
+# native tests drive a real QQuickWindow (on a virtual display on Linux).
+
+on:
+  schedule:
+    - cron: "0 */3 * * *"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, closed]
+    paths:
+      - "crates/nsh-base/**"
+      - "crates/nsh-bundler/**"
+      - "crates/nsh-cli/**"
+      - "crates/nsh-core/**"
+      - "crates/nsh-dev/**"
+      - "crates/nsh-engine/**"
+      - "crates/nsh-gpu/**"
+      - "crates/nsh-i18n/**"
+      - "crates/nsh-js/**"
+      - "crates/nsh-macros/**"
+      - "crates/nsh-package/**"
+      - "crates/nsh-platform-qtquick/**"
+      - "crates/nsh-qtquick-app/**"
+      - "crates/nsh-qtquick-host/**"
+      - "crates/nsh-testing/**"
+      - "crates/nsh-updater/**"
+      - "crates/xtask/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "rust-toolchain.toml"
+      - ".github/workflows/qtquick.yml"
+      - ".github/actions/cargo/**"
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qtquick-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUSTUP_TOOLCHAIN: stable
+
+jobs:
+  changed:
+    if: github.event_name == 'schedule'
+    permissions:
+      actions: read
+    uses: ./.github/workflows/changed.yml
+
+  check:
+    needs: changed
+    if: ${{ !cancelled() && needs.changed.outputs.run != 'false' && (github.event_name != 'pull_request' || (github.event.action != 'closed' && !github.event.pull_request.draft)) }}
+    environment:
+      name: ci-debounce
+      deployment: false
+    strategy:
+      fail-fast: false
+      matrix:
+        # The Qt test needs a GUI: Linux runs it on a virtual display,
+        # macOS on the runner's. Pull requests check Linux only.
+        os: ${{ github.event_name == 'schedule' && fromJSON('["ubuntu-24.04", "macos-15"]') || fromJSON('["ubuntu-24.04"]') }}
+    runs-on: ${{ (matrix.os == 'ubuntu-24.04' && github.event_name != 'schedule' && !(github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository)) && fromJSON('["public", "Linux", "X64"]') || matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+
+      # Ubuntu's Qt 6.4 is older than this backend's 6.5 baseline, so both
+      # systems install the same Qt 6 release through aqt.
+      - name: Install Qt 6
+        id: qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          modules: 'qtdeclarative'
+          cache: true
+
+      - name: Qt CMake prefix
+        run: echo "CMAKE_PREFIX_PATH=${{ steps.qt.outputs.qt-root-dir }}" >> "$GITHUB_ENV"
+
+      - name: Virtual display (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake xvfb xauth
+
+      - name: Setup Rust
+        if: runner.environment == 'github-hosted'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Setup Rust (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: |
+          bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+          export PATH="$bin:$PATH"
+          command -v rustup || curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
+          rustup toolchain install stable --profile minimal -c clippy
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Cargo
+        uses: ./.github/actions/cargo
+        with:
+          cache: qtquick
+
+      # The crate is empty without `qt`, so ordinary workspace builds stay
+      # free of the Qt dependency.
+      - name: Check without Qt
+        run: cargo check -p nsh-platform-qtquick
+
+      - name: Clippy
+        run: cargo clippy -p nsh-platform-qtquick --features dev,qt-test --all-targets -- -D warnings
+
+      - name: Build hosts
+        run: cargo build -p nsh-qtquick-host -p nsh-qtquick-app
+
+      - name: Native test
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a cargo test -p nsh-platform-qtquick --features qt-test --test qtquick
+          else
+            cargo test -p nsh-platform-qtquick --features qt-test --test qtquick
+          fi

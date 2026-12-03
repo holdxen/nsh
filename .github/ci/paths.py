@@ -83,6 +83,13 @@ WORKFLOWS = {
         # `nsh test --target` runs the examples' tests.
         "files": ["examples/counter/**", "examples/gallery/**"],
     },
+    "qtquick.yml": {
+        "packages": [
+            "nsh-platform-qtquick", "nsh-qtquick-host", "nsh-qtquick-app",
+            "nsh-cli", "nsh-dev", "xtask",
+        ],
+        "files": [],
+    },
     "package.yml": {
         # `nsh package --target linux|windows` builds the release runners.
         "packages": ["nsh-cli", "nsh-linux-app", "nsh-windows-app"],
