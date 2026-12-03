@@ -10,20 +10,19 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-default = ["qt"]
-# Qt and QML interop (cxx-qt). Off, the crate builds with no Qt installed.
-qt = ["dep:cxx-qt"]
+qt = ["dep:cxx-qt-build", "dep:log", "dep:nsh-core", "dep:nsh-engine"]
 
 [dependencies]
-cxx-qt = { workspace = true, optional = true }
-cxx.workspace = true
-cxx-qt-lib = { workspace = true, features = ["qt_gui", "qt_qml", "serde"] }
-nsh-core.workspace = true
-nsh-engine.workspace = true
-nsh-base.workspace = true
+log = { workspace = true, optional = true }
+nsh-core = { workspace = true, optional = true }
+nsh-engine = { workspace = true, optional = true }
 
 [build-dependencies]
-cxx-qt-build.workspace = true
+cxx-qt-build = { workspace = true, optional = true }
+
+[[example]]
+name = "counter"
+required-features = ["qt"]
 
 [lints]
 workspace = true
