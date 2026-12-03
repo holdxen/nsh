@@ -181,6 +181,9 @@ void nsh_qt_drop_bytes(const std::uint8_t *data);
 
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);
+// GTK sets Gtk::Settings from the app's appearance; Qt's equivalent is the
+// process-wide style hint, so hosted controls and dialogs match the app.
+void nsh_qt_set_color_scheme(bool dark);
 void post_to_main_thread(NshSurface *, void *task, void (*call)(void *, void *), void (*drop)(void *));
 bool nsh_qt_apply(NshSurface *, const MountOp *, std::size_t, const VisualStyle *, const Transform *, Gradients);
 void nsh_qt_request_frame(NshSurface *);

@@ -419,6 +419,8 @@ impl Session {
         env.color_scheme = self.appearance.get().resolve(system);
         self.environment.set(env);
         control.set_environment(env);
+        // SAFETY: Appearance changes are applied on Qt's GUI thread.
+        unsafe { bridge::nsh_qt_set_color_scheme(env.color_scheme == ColorScheme::Dark) };
         control.frame();
     }
 
@@ -525,6 +527,8 @@ extern "C" fn update_metrics(context: *mut c_void, metrics: SurfaceMetrics) {
         });
         if env != previous {
             cx.environment.set(env);
+            // SAFETY: Qt calls metrics on the GUI thread.
+            unsafe { bridge::nsh_qt_set_color_scheme(env.color_scheme == ColorScheme::Dark) };
             cx.scale.store(env.pixel_ratio.to_bits(), Ordering::Relaxed);
             if env.window != previous.window {
                 control.resize(env.window);

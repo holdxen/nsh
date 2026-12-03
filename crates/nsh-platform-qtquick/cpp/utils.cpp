@@ -799,6 +799,15 @@ void nsh_qt_clear(NshSurface *surface) {
     surface->clear();
 }
 
+void nsh_qt_set_color_scheme(bool dark) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    QGuiApplication::styleHints()->setColorScheme(dark ? Qt::ColorScheme::Dark
+                                                        : Qt::ColorScheme::Light);
+#else
+    Q_UNUSED(dark);
+#endif
+}
+
 void post_to_main_thread(NshSurface *surface, void *task, void (*call)(void *, void *), void (*drop)(void *)) {
     auto owner = std::shared_ptr<void>(task, drop);
     auto dispatcher = surface->dispatcher;

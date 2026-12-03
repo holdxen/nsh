@@ -484,6 +484,7 @@ unsafe extern "C" {
     pub(crate) fn nsh_qt_drop_bytes(data: *const u8);
     pub(crate) fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
     fn nsh_qt_clear(surface: Surface);
+    pub(crate) fn nsh_qt_set_color_scheme(dark: bool);
     fn post_to_main_thread(
         surface: Surface,
         task: *mut c_void,
