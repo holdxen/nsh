@@ -3,6 +3,8 @@
 
 #include <QMatrix4x4>
 #include <QPainter>
+#include <QConicalGradient>
+#include <QRadialGradient>
 #include <QPainterPath>
 #include <QQuickPaintedItem>
 #include <QPolygonF>
@@ -350,15 +352,26 @@ public:
         brushes.reserve(count);
         for (std::size_t i = 0; i < count; ++i) {
             const auto &layer = layers[i];
-            QLinearGradient brush(layer.x1, layer.y1, layer.x2, layer.y2);
             QGradientStops colors;
             colors.reserve(layer.stopCount);
             for (std::uint32_t j = 0; j < layer.stopCount; ++j) {
                 const auto &stop = stops[layer.firstStop + j];
                 colors.append({stop.position, nshColor(stop.color)});
             }
-            brush.setStops(colors);
-            brushes.emplace_back(brush);
+            if (layer.kind == 1) {
+                QRadialGradient brush(layer.x2, layer.y2, layer.r1,
+                                      layer.x1, layer.y1, layer.r0);
+                brush.setStops(colors);
+                brushes.emplace_back(brush);
+            } else if (layer.kind == 2) {
+                QConicalGradient brush(layer.x1, layer.y1, layer.x2);
+                brush.setStops(colors);
+                brushes.emplace_back(brush);
+            } else {
+                QLinearGradient brush(layer.x1, layer.y1, layer.x2, layer.y2);
+                brush.setStops(colors);
+                brushes.emplace_back(brush);
+            }
         }
         update();
     }

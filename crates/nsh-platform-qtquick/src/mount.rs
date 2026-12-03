@@ -517,25 +517,52 @@ impl Mounter {
             && item.size.height > Points::ZERO
         {
             let area = Bounds::new(Point::default(), item.size);
-            for gradient in effects
-                .background_images
-                .iter()
-                .filter(|g| is_linear(g.kind))
-            {
-                let Some(gradient) = CanvasGradient::from_css(gradient, area) else {
-                    continue;
-                };
-                let GradientShape::Linear { start, end } = gradient.shape else {
+            for css in &effects.background_images {
+                let Some(gradient) = CanvasGradient::from_css(css, area) else {
                     continue;
                 };
                 if gradient.stops.is_empty() {
                     continue;
                 }
+                let (kind, x1, y1, x2, y2, r0, r1) = match gradient.shape {
+                    GradientShape::Linear { start, end } => {
+                        (0, start.x.0, start.y.0, end.x.0, end.y.0, 0.0, 0.0)
+                    }
+                    GradientShape::Radial {
+                        start,
+                        start_radius,
+                        end,
+                        end_radius,
+                    } => (
+                        1,
+                        start.x.0,
+                        start.y.0,
+                        end.x.0,
+                        end.y.0,
+                        start_radius.0,
+                        end_radius.0,
+                    ),
+                    GradientShape::Conic {
+                        start_angle,
+                        center,
+                    } => (
+                        2,
+                        center.x.0,
+                        center.y.0,
+                        start_angle.to_degrees(),
+                        0.0,
+                        0.0,
+                        0.0,
+                    ),
+                };
                 self.layers.push(GradientLayer {
-                    x1: start.x.0,
-                    y1: start.y.0,
-                    x2: end.x.0,
-                    y2: end.y.0,
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    r0,
+                    r1,
+                    kind,
                     first_stop: self.stops.len() as u32,
                     stop_count: gradient.stops.len() as u32,
                 });

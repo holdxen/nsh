@@ -56,8 +56,12 @@ struct MountOp {
     const TextPaint *paint;
 };
 
+// `kind`: 0 linear, 1 radial, 2 conic. Linear uses (x1,y1)-(x2,y2);
+// radial uses start/end centers and radii; conic uses (x1,y1) and x2 degrees.
 struct GradientLayer {
     float x1, y1, x2, y2;
+    float r0, r1;
+    std::uint8_t kind;
     std::uint32_t firstStop, stopCount;
 };
 

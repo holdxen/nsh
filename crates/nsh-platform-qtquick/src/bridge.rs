@@ -182,6 +182,9 @@ pub(crate) struct GradientLayer {
     pub(crate) y1: f32,
     pub(crate) x2: f32,
     pub(crate) y2: f32,
+    pub(crate) r0: f32,
+    pub(crate) r1: f32,
+    pub(crate) kind: u8,
     pub(crate) first_stop: u32,
     pub(crate) stop_count: u32,
 }
