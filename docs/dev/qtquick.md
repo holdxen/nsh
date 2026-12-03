@@ -25,7 +25,7 @@ Two crates run bundles the way the other platforms' hosts do:
 - `crates/nsh-qtquick-host` is the development host. It builds one program, `nsh-platform-qtquick`, the name the command line finds on `PATH`; `nsh-platform-qtquick run <app>` (the external target's command line) builds with `nsh build` and runs it, `dev <app>` follows a dev server, `test <app>` forwards to `nsh test`, and `--bundle <path>` / `--dev-server <url>` run one directly, with `--trace` and `--window-size WxH`.
 - `crates/nsh-qtquick-app` is the release runner: it reads `bundle.nshc` (or `bundle.js`) and `assets/` beside its own executable, which `nsh package` writes there. Its features are `js` (a TSX app; off, it links no QuickJS) and `svg`.
 
-Both call `nsh_platform_qtquick::init_logging()` before loading an app, so startup errors and `--trace` timings go to stderr, and `set_ui_sets(vec![nsh_base::registry()])`, so an app's `nsh/base` imports resolve. An embedding app with its own logger keeps it.
+Both call `nsh_platform_qtquick::init_logging()` before loading an app, so startup errors and `--trace` timings go to stderr, and `set_ui_sets(vec![nsh_base::registry()])`, so an app's `nsh/base` imports resolve. Both build `nsh/base` with its editor, emoji picker, highlight, plot, rich editor and terminal parts, so an app importing `nsh/base/plot` (the gallery) resolves too. An embedding app with its own logger keeps it.
 
 A TSX app renders in the host's window: each open `<Window>` root fills the one Qt surface, which the backend reports with `set_root_size` and follows as the surface resizes. Windows of the app's own share that surface instead of opening separate Qt windows: their moving, resizing and closing as independent windows are still to come.
 

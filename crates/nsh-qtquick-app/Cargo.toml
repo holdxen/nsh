@@ -22,7 +22,7 @@ svg = ["nsh-platform-qtquick/svg"]
 
 [dependencies]
 log.workspace = true
-nsh-base.workspace = true
+nsh-base = { workspace = true, features = ["editor", "emoji-picker", "highlight", "plot", "rich-editor", "term"] }
 nsh-core.workspace = true
 nsh-engine = { workspace = true }
 nsh-platform-qtquick = { workspace = true, features = ["qt"] }
