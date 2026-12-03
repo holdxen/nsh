@@ -303,6 +303,12 @@ impl Session {
         f32::from_bits(self.scale.load(Ordering::Relaxed))
     }
 
+    /// The surface's size in points, as Qt last reported it: the size of
+    /// the one Qt surface the app's windows are shown in.
+    pub(crate) fn surface_size(&self) -> Size<nsh_core::Points> {
+        self.environment.get().window
+    }
+
     /// What a view's image load goes through.
     pub(crate) fn image_context(&self, remote: bool) -> Context {
         Context {
@@ -358,6 +364,11 @@ extern "C" fn update_metrics(context: *mut c_void, metrics: SurfaceMetrics) {
             cx.scale.store(env.pixel_ratio.to_bits(), Ordering::Relaxed);
             if env.window != previous.window {
                 control.resize(env.window);
+                // The app's windows of its own share this one surface, so
+                // their roots fill it at its new size.
+                cx.mounter
+                    .borrow_mut()
+                    .surface_resized(&control, env.window);
             }
             control.set_environment(env);
             // The engine lays the app out again at the new size on its own

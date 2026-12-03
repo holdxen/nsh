@@ -8,7 +8,7 @@ use std::{
 
 use nsh_core::{
     PressEvent, ResizeMode,
-    element::{ImageSrc, Root},
+    element::{ImageSrc, Root, desktop::window},
     geometry::{DevicePixels, Size, deg, percentage},
     prelude::*,
 };
@@ -40,6 +40,16 @@ fn Counter() -> impl IntoElement {
 
 fn config() -> EngineConfig {
     EngineConfig::new(Root::of::<Counter>())
+}
+
+/// An app whose root is a window of its own (`<Window>`): it opens into the
+/// one Qt surface and its content fills it.
+#[component]
+fn InWindow() -> impl IntoElement {
+    window()
+        .id("main")
+        .open(true)
+        .content(|| view().flex_1().bg(rgb(INITIAL)))
 }
 
 #[component]
@@ -458,6 +468,30 @@ fn shows_pictures(window: NonNull<c_void>, parent: NonNull<c_void>) {
     pixel(40, 50, 0xdc283c);
 }
 
+fn an_app_window_fills_the_surface(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 240, 90);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<InWindow>())).unwrap();
+    let pixel = |x, y, color| {
+        // SAFETY: The test runs on the GUI thread while the window stays live.
+        assert!(unsafe { nsh_qt_test_color(window, x, y, color) });
+    };
+    // The window's root is reported at the surface's size, so its content
+    // fills the surface (which starts at (16, 12)) to the far corner. Before,
+    // the core laid it out at its content's own size.
+    pixel(20, 16, INITIAL);
+    pixel(245, 100, INITIAL);
+    // A later resize follows too: the root is reported at the new size.
+    // SAFETY: The native parent is still live on the GUI thread.
+    unsafe { nsh_qt_test_resize(parent, 180, 80) };
+    pixel(190, 88, INITIAL);
+    pixel(240, 100, HOST);
+}
+
 fn embedded_apps_share_a_window(
     window: NonNull<c_void>,
     left: NonNull<c_void>,
@@ -652,6 +686,7 @@ extern "C" fn test(
     right: NonNull<c_void>,
 ) -> bool {
     let result = panic::catch_unwind(|| {
+        an_app_window_fills_the_surface(window, left);
         embedded_apps_share_a_window(window, left, right);
         gradient_backgrounds(window, left);
         keys_reach_the_focused_view(window, left);

@@ -3,8 +3,8 @@
 use std::{ffi::c_void, sync::Arc};
 
 use nsh_core::{
-    BorderStyle, EdgeInsets, Effects, EventKind, EventMask, EventPayload, GradientKind, MountBatch,
-    MountItem, NodeId, PointerEvents, PressEvent, ViewKind,
+    BorderStyle, Command, EdgeInsets, Effects, EventKind, EventMask, EventPayload, GradientKind,
+    MountBatch, MountItem, NodeId, PointerEvents, PressEvent, ViewKind,
     canvas::{CanvasGradient, GradientShape},
     geometry::{Bounds, Point, Points, Size, point, px},
     input::{self, Press},
@@ -53,6 +53,9 @@ pub(crate) struct Mounter {
     moved: Vec<(NodeId, f32, f32)>,
     /// The view with the keyboard focus.
     focused: NodeId,
+    /// The roots of the app's windows of its own (`<Window>`, `Window.open`)
+    /// that are open. They share the surface, so each fills it.
+    windows: Vec<NodeId>,
 }
 
 impl Mounter {
@@ -100,6 +103,51 @@ impl Mounter {
         &mut self.interactions[index]
     }
 
+    /// A command for the surface or one of the app's views. A window of the
+    /// app's own opens into this surface (there is no second Qt window), so
+    /// its root is reported at the surface's size and the core lays it out
+    /// to fill the surface.
+    fn command(
+        &mut self,
+        control: &EngineControl,
+        session: &Session,
+        id: NodeId,
+        command: &Command,
+    ) {
+        let Command::Desktop(desktop) = command else {
+            return;
+        };
+        // The main window's commands are the host's.
+        if id == nsh_core::ROOT_ID {
+            return;
+        }
+        if matches!(&**desktop, nsh_core::desktop::DesktopCommand::OpenWindow(_)) {
+            if !self.windows.contains(&id) {
+                self.windows.push(id);
+            }
+            self.report_root_size(control, session, id);
+        }
+    }
+
+    /// Reports root `id` at the surface's size: an app window fills the one
+    /// Qt surface.
+    fn report_root_size(&self, control: &EngineControl, session: &Session, id: NodeId) {
+        let size = session.surface_size();
+        if size.width > Points::ZERO && size.height > Points::ZERO {
+            control.set_root_size(id, size, EdgeInsets::default());
+        }
+    }
+
+    /// The host surface became `size`: the app's windows in it follow.
+    pub(crate) fn surface_resized(&mut self, control: &EngineControl, size: Size<Points>) {
+        if size.width <= Points::ZERO || size.height <= Points::ZERO {
+            return;
+        }
+        for id in &self.windows {
+            control.set_root_size(*id, size, EdgeInsets::default());
+        }
+    }
+
     pub(crate) fn apply(
         &mut self,
         surface: Surface,
@@ -131,6 +179,7 @@ impl Mounter {
                 MountItem::Remove { id } => MountOp::new(Kind::Remove, *id),
                 MountItem::Delete { id } => {
                     *self.interaction(*id) = Interaction::default();
+                    self.windows.retain(|window| window != id);
                     MountOp::new(Kind::Delete, *id)
                 }
                 MountItem::Frame { id, frame } => {
@@ -316,6 +365,10 @@ impl Mounter {
                     let item = self.interaction(*id);
                     item.tracks_pressed = states & PRESSED != 0;
                     item.tracks_focus = *states != 0;
+                    continue;
+                }
+                MountItem::Command { id, command } => {
+                    self.command(control, session, *id, command);
                     continue;
                 }
                 MountItem::ViewProps { id, props } => {

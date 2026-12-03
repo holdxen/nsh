@@ -27,7 +27,7 @@ Two crates run bundles the way the other platforms' hosts do:
 
 Both call `set_ui_sets(vec![nsh_base::registry()])` first, so an app's `nsh/base` imports resolve.
 
-A TSX app renders today; its content is laid out at the app's own `<Window>` size rather than filling the host's window until the backend implements `WindowBackend` and reports each window's root size with `set_root_size`. Dev-server hot updates (`nsh dev`) and `nsh test --target` are also still to come.
+A TSX app renders in the host's window: each open `<Window>` root fills the one Qt surface, which the backend reports with `set_root_size` and follows as the surface resizes. Windows of the app's own share that surface instead of opening separate Qt windows: their moving, resizing and closing as independent windows are still to come. Dev-server hot updates (`nsh dev`) and `nsh test --target` are also still to come.
 
 ## Embedding
 
