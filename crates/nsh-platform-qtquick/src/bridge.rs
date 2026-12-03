@@ -249,6 +249,8 @@ pub(crate) struct MenuItemWire {
     // SAFETY: `label` borrows a string moved to the GUI thread alongside it.
     pub(crate) kind: u8,
     pub(crate) flags: u8,
+    pub(crate) role: u8,
+    pub(crate) reserved: u8,
     pub(crate) parent: i32,
     pub(crate) id: u32,
     pub(crate) label: Bytes,
@@ -534,6 +536,13 @@ unsafe extern "C" {
         x: f32,
         y: f32,
         selected: extern "C" fn(*mut c_void, u32),
+    );
+    pub(crate) fn nsh_qt_set_app_menu(
+        surface: Surface,
+        context: *mut c_void,
+        items: *const MenuItemWire,
+        count: usize,
+        selected: extern "C" fn(*mut c_void, u32, u8),
     );
     pub(crate) fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
     fn nsh_qt_clear(surface: Surface);

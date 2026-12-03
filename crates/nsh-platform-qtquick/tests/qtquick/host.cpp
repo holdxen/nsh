@@ -1,4 +1,8 @@
 #include <QGuiApplication>
+#include <QApplication>
+#include <QMenuBar>
+#include <QMenu>
+#include <QAction>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QUrl>
@@ -20,7 +24,8 @@ extern "C" bool nsh_qt_test_host(void *context, bool (*test)(void *, QQuickWindo
     int argc = 1;
     char name[] = "nsh-qtquick-test";
     char *argv[] = {name, nullptr};
-    QGuiApplication app(argc, argv);
+    // QMenuBar's native menu on macOS needs QApplication, as Qt.labs.platform does.
+    QApplication app(argc, argv);
     QQmlEngine engine;
     QQmlComponent component(&engine);
     component.setData(R"(
@@ -101,6 +106,27 @@ extern "C" bool nsh_qt_test_window_modal(QQuickWindow *window) {
 
 extern "C" void nsh_qt_test_click(QQuickWindow *window, int x, int y) {
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(x, y));
+}
+
+// Triggers the menu-bar action titled `title`; reports whether it was found.
+extern "C" bool nsh_qt_test_menu_action(const char *title) {
+    const auto wanted = QString::fromUtf8(title);
+    for (auto *widget : QApplication::topLevelWidgets()) {
+        auto *bar = qobject_cast<QMenuBar *>(widget);
+        if (!bar)
+            continue;
+        for (auto *top : bar->actions()) {
+            if (!top->menu())
+                continue;
+            for (auto *action : top->menu()->actions()) {
+                if (action->text() != wanted)
+                    continue;
+                action->trigger();
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 extern "C" bool nsh_qt_test_color(QQuickWindow *window, int x, int y, QRgb rgb) {

@@ -24,10 +24,12 @@ struct Bytes {
 
 // Flat menu tree: `parent` is the index of the owning submenu, -1 at the
 // top level. `kind` is 0 separator, 1 action, 2 submenu; `flags` has bit
-// 0 enabled and bit 1 checked.
+// 0 enabled and bit 1 checked. `role` is a MenuRole index + 1 (0: none).
 struct MenuItemWire {
     std::uint8_t kind;
     std::uint8_t flags;
+    std::uint8_t role;
+    std::uint8_t reserved;
     std::int32_t parent;
     std::uint32_t id;
     Bytes label;
@@ -214,6 +216,12 @@ void nsh_qt_popup_menu(NshSurface *surface, const MenuItemWire *items, std::size
 void nsh_qt_set_tray(NshSurface *surface, void *context, Bytes icon, Bytes tooltip,
                      std::uint32_t click, const MenuItemWire *items, std::size_t count,
                      void (*clicked)(void *, std::uint32_t));
+// The application's menu bar; macOS shows a native one, where the app draws
+// its own on the other desktops. `selected` receives the action's id (0 for
+// a standard role) and its role (0 when it has none).
+void nsh_qt_set_app_menu(NshSurface *surface, void *context, const MenuItemWire *items,
+                         std::size_t count,
+                         void (*selected)(void *, std::uint32_t id, std::uint8_t role));
 
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);

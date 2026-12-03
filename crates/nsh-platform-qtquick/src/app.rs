@@ -566,6 +566,25 @@ pub(crate) extern "C" fn menu_selected(context: *mut c_void, id: NodeId) {
     );
 }
 
+pub(crate) extern "C" fn menu_bar_selected(context: *mut c_void, id: NodeId, role: u8) {
+    // SAFETY: Qt calls on the GUI thread with a live session.
+    let cx = unsafe { &*context.cast::<Session>() };
+    let Some(control) = cx.control() else {
+        return;
+    };
+    if let Some(role) = crate::mount::role_from_index(role) {
+        if let Some(surface) = cx.surface.get() {
+            crate::mount::perform_role(surface, &control, role);
+        }
+        return;
+    }
+    control.dispatch_event(
+        nsh_core::ROOT_ID,
+        EventKind::Menu,
+        EventPayload::Map(vec![("id", PayloadValue::Number(f64::from(id)))]),
+    );
+}
+
 pub(crate) extern "C" fn input_composing(
     context: *mut c_void,
     _surface: Surface,

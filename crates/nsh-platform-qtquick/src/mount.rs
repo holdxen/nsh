@@ -339,58 +339,30 @@ impl Mounter {
             })));
             return;
         }
-        use nsh_core::desktop::MenuRole;
         if let DesktopCommand::PerformMenuRole(role) = &**desktop {
-            match role {
-                MenuRole::HideOthers | MenuRole::ShowAll => {
-                    log::debug!("menu role {role:?} is macOS-only");
-                }
-                MenuRole::About => control.dispatch_event(
-                    nsh_core::ROOT_ID,
-                    EventKind::Menu,
-                    EventPayload::Map(vec![("id", PayloadValue::Number(0.0))]),
-                ),
-                MenuRole::Quit | MenuRole::Close => {
-                    surface.post(Work::Gui(Box::new(move || unsafe {
-                        bridge::nsh_qt_window_action(surface, 0)
-                    })));
-                }
-                MenuRole::Hide | MenuRole::Minimize => {
-                    surface.post(Work::Gui(Box::new(move || unsafe {
-                        bridge::nsh_qt_window_action(surface, 1)
-                    })));
-                }
-                MenuRole::Zoom => {
-                    surface.post(Work::Gui(Box::new(move || unsafe {
-                        bridge::nsh_qt_window_action(surface, 3)
-                    })));
-                }
-                MenuRole::ToggleFullScreen => {
-                    surface.post(Work::Gui(Box::new(move || unsafe {
-                        bridge::nsh_qt_window_action(surface, 4)
-                    })));
-                }
-                MenuRole::Undo
-                | MenuRole::Redo
-                | MenuRole::Cut
-                | MenuRole::Copy
-                | MenuRole::Paste
-                | MenuRole::SelectAll => {
-                    let key = match role {
-                        MenuRole::Redo => "Z",
-                        MenuRole::Cut => "x",
-                        MenuRole::Copy => "c",
-                        MenuRole::Paste => "v",
-                        MenuRole::SelectAll => "a",
-                        _ => "z",
-                    };
-                    let modifiers = if cfg!(target_os = "macos") { 8 } else { 2 };
-                    surface.post(Work::Gui(Box::new(move || unsafe {
-                        bridge::nsh_qt_key_with_modifiers(surface, key.into(), modifiers, 1);
-                        bridge::nsh_qt_key_with_modifiers(surface, key.into(), modifiers, 2);
-                    })));
-                }
+            perform_role(surface, control, *role);
+            return;
+        }
+        if let DesktopCommand::SetMenu(items) = &**desktop {
+            let mut data = MenuData {
+                wires: Vec::new(),
+                labels: Vec::new(),
+            };
+            if let Some(items) = items {
+                flatten_menu(items, -1, &mut data.wires, &mut data.labels);
             }
+            let context = SessionContext(session as *const Session as usize);
+            // The mounter runs on Qt's GUI thread; building the menu here
+            // avoids a queued task racing the first selection.
+            unsafe {
+                bridge::nsh_qt_set_app_menu(
+                    surface,
+                    context.0 as *mut c_void,
+                    data.wires.as_ptr(),
+                    data.wires.len(),
+                    crate::app::menu_bar_selected,
+                )
+            };
             return;
         }
         match &**desktop {
@@ -412,7 +384,7 @@ impl Mounter {
                         )
                     },
                 );
-                let context = TrayContext(session as *const Session as usize);
+                let context = SessionContext(session as *const Session as usize);
                 surface.post(Work::Gui(Box::new(move || unsafe {
                     bridge::nsh_qt_set_tray(
                         surface,
@@ -1001,11 +973,11 @@ impl Mounter {
 
 /// Menu wires borrow their labels; moving both together keeps the borrows
 /// valid, and the GUI thread only reads them during the menu call.
-/// The session pointer posted to Qt's tray callback.
-struct TrayContext(usize);
+/// The session pointer posted to Qt's tray and menu bar callbacks.
+struct SessionContext(usize);
 
 // SAFETY: The pointer is only dereferenced on the Qt GUI thread.
-unsafe impl Send for TrayContext {}
+unsafe impl Send for SessionContext {}
 
 struct MenuData {
     wires: Vec<bridge::MenuItemWire>,
@@ -1014,6 +986,86 @@ struct MenuData {
 
 // SAFETY: `labels` owns every byte `wires` points at, and both move together.
 unsafe impl Send for MenuData {}
+
+/// Carries out a standard menu role, for a `PerformMenuRole` command or a
+/// native menu bar item the user chose.
+pub(crate) fn perform_role(
+    surface: Surface,
+    control: &EngineControl,
+    role: nsh_core::desktop::MenuRole,
+) {
+    use nsh_core::desktop::MenuRole;
+    match role {
+        MenuRole::HideOthers | MenuRole::ShowAll => {
+            log::debug!("menu role {role:?} is macOS-only");
+        }
+        MenuRole::About => control.dispatch_event(
+            nsh_core::ROOT_ID,
+            EventKind::Menu,
+            EventPayload::Map(vec![("id", PayloadValue::Number(0.0))]),
+        ),
+        MenuRole::Quit | MenuRole::Close => {
+            surface.post(Work::Gui(Box::new(move || unsafe {
+                bridge::nsh_qt_window_action(surface, 0)
+            })));
+        }
+        MenuRole::Hide | MenuRole::Minimize => {
+            surface.post(Work::Gui(Box::new(move || unsafe {
+                bridge::nsh_qt_window_action(surface, 1)
+            })));
+        }
+        MenuRole::Zoom => {
+            surface.post(Work::Gui(Box::new(move || unsafe {
+                bridge::nsh_qt_window_action(surface, 3)
+            })));
+        }
+        MenuRole::ToggleFullScreen => {
+            surface.post(Work::Gui(Box::new(move || unsafe {
+                bridge::nsh_qt_window_action(surface, 4)
+            })));
+        }
+        MenuRole::Undo
+        | MenuRole::Redo
+        | MenuRole::Cut
+        | MenuRole::Copy
+        | MenuRole::Paste
+        | MenuRole::SelectAll => {
+            let key = match role {
+                MenuRole::Redo => "Z",
+                MenuRole::Cut => "x",
+                MenuRole::Copy => "c",
+                MenuRole::Paste => "v",
+                MenuRole::SelectAll => "a",
+                _ => "z",
+            };
+            let modifiers = if cfg!(target_os = "macos") { 8 } else { 2 };
+            surface.post(Work::Gui(Box::new(move || unsafe {
+                bridge::nsh_qt_key_with_modifiers(surface, key.into(), modifiers, 1);
+                bridge::nsh_qt_key_with_modifiers(surface, key.into(), modifiers, 2);
+            })));
+        }
+    }
+}
+
+fn role_index(role: Option<nsh_core::desktop::MenuRole>) -> u8 {
+    use nsh_core::desktop::MenuRole;
+    role.and_then(|role| {
+        MenuRole::ALL
+            .iter()
+            .position(|candidate| *candidate == role)
+    })
+    .map_or(0, |index| (index + 1) as u8)
+}
+
+pub(crate) fn role_from_index(index: u8) -> Option<nsh_core::desktop::MenuRole> {
+    (index > 0)
+        .then(|| {
+            nsh_core::desktop::MenuRole::ALL
+                .get(index as usize - 1)
+                .copied()
+        })
+        .flatten()
+}
 
 fn flatten_menu(
     items: &[nsh_core::desktop::MenuItem],
@@ -1027,6 +1079,8 @@ fn flatten_menu(
             MenuItem::Separator => wires.push(bridge::MenuItemWire {
                 kind: 0,
                 flags: 0,
+                role: 0,
+                reserved: 0,
                 parent,
                 id: 0,
                 label: "".into(),
@@ -1043,6 +1097,8 @@ fn flatten_menu(
                 wires.push(bridge::MenuItemWire {
                     kind: 1,
                     flags,
+                    role: role_index(action.role),
+                    reserved: 0,
                     parent,
                     id: action.id,
                     label: labels.last().unwrap().as_str().into(),
@@ -1059,6 +1115,8 @@ fn flatten_menu(
                 wires.push(bridge::MenuItemWire {
                     kind: 2,
                     flags: u8::from(*enabled),
+                    role: 0,
+                    reserved: 0,
                     parent,
                     id: 0,
                     label: labels.last().unwrap().as_str().into(),

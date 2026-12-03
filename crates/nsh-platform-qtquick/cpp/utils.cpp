@@ -12,6 +12,10 @@
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QMimeData>
+#include <QAction>
+#include <QMenu>
+#include <QMenuBar>
+#include <QKeySequence>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -170,7 +174,10 @@ public:
         for (auto *canvas : canvases)
             delete canvas;
         canvasEngine.reset();
+        appMenu.reset();
     }
+
+    void setAppMenu(std::unique_ptr<QMenuBar> menu) { appMenu = std::move(menu); }
 
     QQmlEngine *qmlEngine() {
         if (!canvasEngine)
@@ -680,6 +687,8 @@ private:
     // Shared by the QML canvases of this surface, so their onPaint bindings
     // keep a live context for as long as the mounted views exist.
     std::unique_ptr<QQmlEngine> canvasEngine;
+    // macOS's native application menu. Other desktops let the app draw its own.
+    std::unique_ptr<QMenuBar> appMenu;
 };
 
 class NshQuickWindow : public QQuickWindow {
@@ -1319,6 +1328,78 @@ void nsh_qt_set_tray(NshSurface *surface, void *context, Bytes icon, Bytes toolt
     component.setData(qml.toUtf8(), QUrl());
     if (!component.create())
         qWarning() << component.errorString();
+}
+
+void nsh_qt_set_app_menu(NshSurface *surface, void *context, const MenuItemWire *items,
+                         std::size_t count,
+                         void (*selected)(void *, std::uint32_t id, std::uint8_t role)) {
+#ifdef Q_OS_MAC
+    if (!surface || !selected || !qobject_cast<QApplication *>(QCoreApplication::instance()))
+        return;
+    if (count == 0) {
+        surface->setAppMenu(nullptr);
+        return;
+    }
+    auto bar = std::make_unique<QMenuBar>();
+    bar->setNativeMenuBar(true);
+    std::vector<QMenu *> byIndex(count, nullptr);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto &item = items[i];
+        auto *parent = item.parent >= 0 && std::size_t(item.parent) < count
+                           ? byIndex[std::size_t(item.parent)]
+                           : nullptr;
+        if (item.kind == 0) {
+            if (parent)
+                parent->addSeparator();
+            continue;
+        }
+        const QString label = QString::fromUtf8(
+            reinterpret_cast<const char *>(item.label.data), int(item.label.len));
+        if (item.kind == 2) {
+            auto *child = new QMenu(label, bar.get());
+            child->setEnabled(item.flags & 1);
+            if (parent)
+                parent->addMenu(child);
+            else
+                bar->addMenu(child);
+            byIndex[i] = child;
+            continue;
+        }
+        auto *action = new QAction(label, bar.get());
+        action->setEnabled(item.flags & 1);
+        action->setCheckable(item.flags & 2);
+        action->setChecked(item.flags & 2);
+        switch (item.role) {
+        case 5: action->setShortcut(QKeySequence::Quit); break;
+        case 6: action->setShortcut(QKeySequence::Undo); break;
+        case 7: action->setShortcut(QKeySequence::Redo); break;
+        case 8: action->setShortcut(QKeySequence::Cut); break;
+        case 9: action->setShortcut(QKeySequence::Copy); break;
+        case 10: action->setShortcut(QKeySequence::Paste); break;
+        case 11: action->setShortcut(QKeySequence::SelectAll); break;
+        case 14: action->setShortcut(QKeySequence::FullScreen); break;
+        case 15: action->setShortcut(QKeySequence::Close); break;
+        default: break;
+        }
+        QObject::connect(action, &QAction::triggered, bar.get(),
+                         [context, selected, id = item.id, role = item.role] {
+                             selected(context, id, role);
+                         });
+        if (parent)
+            parent->addAction(action);
+        else
+            bar->addAction(action);
+    }
+    bar->show();
+    surface->setAppMenu(std::move(bar));
+#else
+    // Windows and Linux apps draw their own menu bar (nsh/base's MenuBar).
+    Q_UNUSED(surface);
+    Q_UNUSED(context);
+    Q_UNUSED(items);
+    Q_UNUSED(count);
+    Q_UNUSED(selected);
+#endif
 }
 
 void nsh_qt_window_attention(NshWindow *window, bool critical) {
