@@ -15,6 +15,18 @@ pub(crate) struct Bytes {
     len: usize,
 }
 
+impl Bytes {
+    /// The bytes as a string (Qt lends valid UTF-8).
+    ///
+    /// # Safety
+    /// `data` must point to `len` bytes of UTF-8 that stay alive for the
+    /// call, as Qt lends them.
+    pub(crate) unsafe fn as_str(&self) -> &str {
+        // SAFETY: The caller vouches for the pointer and its lifetime.
+        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.data, self.len)) }
+    }
+}
+
 impl From<&str> for Bytes {
     fn from(value: &str) -> Self {
         Self {
@@ -188,6 +200,8 @@ pub(crate) struct SurfaceCallbacks {
     pub(crate) frame: extern "C" fn(*mut c_void),
     pub(crate) pointer: extern "C" fn(*mut c_void, &PointerEvent) -> NodeId,
     pub(crate) wheel: extern "C" fn(*mut c_void, Surface, NodeId, f32, f32),
+    pub(crate) focus: extern "C" fn(*mut c_void, Surface, NodeId),
+    pub(crate) key: extern "C" fn(*mut c_void, Surface, NodeId, Bytes, u8, bool, u8),
 }
 
 #[repr(C)]

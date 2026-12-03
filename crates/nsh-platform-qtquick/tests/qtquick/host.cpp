@@ -4,6 +4,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QWheelEvent>
+#include <QKeyEvent>
 
 // Enable the QWindow overloads in Qt Test's headers in this Cargo build.
 #define QT_GUI_LIB
@@ -129,4 +130,16 @@ extern "C" void nsh_qt_test_wheel(QQuickItem *container, int x, int y, int angle
     QWheelEvent event(local, global, QPoint(), QPoint(angleX, angleY), Qt::NoButton,
                       Qt::NoModifier, Qt::NoScrollPhase, false);
     QCoreApplication::sendEvent(surface, &event);
+}
+
+// Sends the key to the surface's focused item as the window would.
+extern "C" void nsh_qt_test_key(QQuickItem *container, int key, const char *text, int modifiers) {
+    const auto children = container->childItems();
+    if (children.isEmpty())
+        return;
+    auto *surface = children.first();
+    QKeyEvent press(QEvent::KeyPress, key, Qt::KeyboardModifier(modifiers), QString::fromUtf8(text));
+    QCoreApplication::sendEvent(surface, &press);
+    QKeyEvent release(QEvent::KeyRelease, key, Qt::KeyboardModifier(modifiers), QString::fromUtf8(text));
+    QCoreApplication::sendEvent(surface, &release);
 }

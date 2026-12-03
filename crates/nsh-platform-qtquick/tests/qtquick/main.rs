@@ -1,6 +1,10 @@
 //! Native tests run on the process's main thread so Qt can own its event loop.
 
-use std::{ffi::c_void, panic, ptr::NonNull};
+use std::{
+    ffi::{c_char, c_void},
+    panic,
+    ptr::NonNull,
+};
 
 use nsh_core::{
     PressEvent, ResizeMode,
@@ -304,6 +308,40 @@ fn Pictures() -> impl IntoElement {
 }
 
 #[component]
+fn Typing() -> impl IntoElement {
+    let key = signal(String::new());
+    let focused = signal(false);
+    view()
+        .flex_1()
+        .bg(rgb(0xffffff))
+        .child(
+            view()
+                .w(px(100.0))
+                .h(px(60.0))
+                .bg(move || rgb(if focused.get() { 0x1f8f4e } else { 0xe8edf1 }))
+                .on_press(move |_: &()| focused.set(true))
+                .on_key_down(move |event: &nsh_core::KeyEvent| {
+                    key.set(event.key.to_string());
+                }),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(0.0))
+                .top(px(70.0))
+                .w(px(100.0))
+                .h(px(20.0))
+                .bg(move || {
+                    rgb(if key.get().is_empty() {
+                        0xffffff
+                    } else {
+                        0xc81f4a
+                    })
+                }),
+        )
+}
+
+#[component]
 fn Scrolling() -> impl IntoElement {
     view().flex_1().bg(rgb(0xffffff)).child(
         scroll().w(px(120.0)).h(px(90.0)).bg(rgb(0xf0f4f8)).child(
@@ -339,6 +377,30 @@ unsafe extern "C" {
         tolerance: u32,
     ) -> bool;
     fn nsh_qt_test_wheel(parent: NonNull<c_void>, x: i32, y: i32, angle_x: i32, angle_y: i32);
+    fn nsh_qt_test_key(parent: NonNull<c_void>, key: i32, text: *const c_char, modifiers: i32);
+}
+
+fn keys_reach_the_focused_view(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 200, 110);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<Typing>())).unwrap();
+    let pixel = |x, y, color| {
+        // SAFETY: The test runs on the GUI thread with a live window.
+        assert!(unsafe { nsh_qt_test_color(window, x, y, color) });
+    };
+    pixel(30, 30, 0xe8edf1);
+    // A press focuses the view, its `focus:` state turning green.
+    // SAFETY: The Qt test click targets this test's live window.
+    unsafe { nsh_qt_test_click(window, 60, 40) };
+    pixel(30, 30, 0x1f8f4e);
+    // Enter reaches the focused view's `onKeyDown`, which reports it.
+    // SAFETY: The Qt test key event targets this test's surface.
+    unsafe { nsh_qt_test_key(parent, i32::from(b'\r'), c"\r".as_ptr(), 0) };
+    pixel(50, 88, 0xc81f4a);
 }
 
 fn scrolls_its_content(window: NonNull<c_void>, parent: NonNull<c_void>) {
@@ -592,6 +654,7 @@ extern "C" fn test(
     let result = panic::catch_unwind(|| {
         embedded_apps_share_a_window(window, left, right);
         gradient_backgrounds(window, left);
+        keys_reach_the_focused_view(window, left);
         scrolls_its_content(window, left);
         shows_pictures(window, left);
         draws_view_decorations(window, left);

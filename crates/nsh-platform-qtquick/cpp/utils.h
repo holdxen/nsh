@@ -30,6 +30,8 @@ public:
     // pointer is outside its children), ignoring hidden and untouchable
     // ones.
     NshItem *under(QPointF scene);
+    // The keyboard focus is on it.
+    bool focused = false;
     // It scrolls its content (`ScrollConfig`).
     bool scrolls = false;
     QVector2D contentOffset;

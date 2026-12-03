@@ -2,6 +2,8 @@
 #include "nsh_text_item.h"
 #include "nsh_image_item.h"
 
+#include <QKeyEvent>
+
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -132,6 +134,7 @@ public:
         QCoreApplication::removePostedEvents(dispatcher.get(), QEvent::MetaCall);
         framePending = false;
         pressed = 0;
+        focused = nullptr;
         if (window() && window()->mouseGrabberItem() == this)
             ungrabMouse();
         nodes.clear();
@@ -190,6 +193,16 @@ protected:
         }
     }
 
+    void keyPressEvent(QKeyEvent *event) override {
+        sendKey(*this, event, 1);
+        event->accept();
+    }
+
+    void keyReleaseEvent(QKeyEvent *event) override {
+        sendKey(*this, event, 2);
+        event->accept();
+    }
+
     void wheelEvent(QWheelEvent *event) override {
         // The deepest scroll view under the pointer takes the notch, as
         // every backend routes it.
@@ -237,6 +250,56 @@ protected:
     }
 
 private:
+    // A Qt key as the DOM names it (`KeyboardEvent.key`), for the engine.
+    static const char *domKey(const QKeyEvent &event) {
+        switch (event.key()) {
+        case Qt::Key_Return: case Qt::Key_Enter: return "Enter";
+        case Qt::Key_Escape: return "Escape";
+        case Qt::Key_Tab: case Qt::Key_Backtab: return "Tab";
+        case Qt::Key_Backspace: return "Backspace";
+        case Qt::Key_Delete: return "Delete";
+        case Qt::Key_Insert: return "Insert";
+        case Qt::Key_Home: return "Home";
+        case Qt::Key_End: return "End";
+        case Qt::Key_PageUp: return "PageUp";
+        case Qt::Key_PageDown: return "PageDown";
+        case Qt::Key_Up: return "ArrowUp";
+        case Qt::Key_Down: return "ArrowDown";
+        case Qt::Key_Left: return "ArrowLeft";
+        case Qt::Key_Right: return "ArrowRight";
+        case Qt::Key_Space: return " ";
+        default: break;
+        }
+        const auto text = event.text();
+        return text.isEmpty() ? "Unidentified" : nullptr;
+    }
+
+    // Hands a key to the focused view, with `text` when it types a
+    // character (the DOM's `key`).
+    static void sendKey(NshSurface &surface, QKeyEvent *event, std::uint8_t kind) {
+        if (!surface.focused)
+            return;
+        const auto *named = domKey(*event);
+        const auto key = (named ? QString::fromLatin1(named) : event->text()).toUtf8();
+        surface.callbacks.key(surface.context, &surface, surface.focused->id,
+                               Bytes{reinterpret_cast<const std::uint8_t *>(key.constData()),
+                                     std::size_t(key.size())},
+                               modifiers(event->modifiers()), event->isAutoRepeat(), kind);
+    }
+
+    // The view with the keyboard focus (`nullptr`: none), reported to the
+    // engine as `FOCUSED`.
+    void setFocusItem(NshItem *item) {
+        if (focused == item)
+            return;
+        if (auto *old = focused)
+            old->focused = false;
+        focused = item;
+        if (item)
+            item->focused = true;
+        callbacks.focus(context, this, item ? item->id : 0);
+    }
+
     void reportMetrics() {
         callbacks.metrics(context, metrics());
     }
@@ -353,6 +416,8 @@ private:
             PointerPhase::Down, modifiers(event->modifiers()), clicks,
             float(pressPosition.x()), float(pressPosition.y()), hits.data(), hits.size(),
         });
+        if (pressed)
+            setFocusItem(node(pressed));
         return pressed != 0;
     }
 
@@ -376,6 +441,7 @@ private:
     std::vector<Hit> hits;
     QPointF pressPosition;
     std::uint32_t pressed = 0;
+    NshItem *focused = nullptr;
     bool framePending = false;
 };
 

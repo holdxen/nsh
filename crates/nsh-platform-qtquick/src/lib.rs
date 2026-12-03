@@ -5,6 +5,7 @@
 mod app;
 mod bridge;
 mod image;
+mod keys;
 mod mount;
 mod scroll;
 mod text;

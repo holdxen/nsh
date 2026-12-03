@@ -71,6 +71,8 @@ impl AppView {
             frame,
             pointer: crate::mount::pointer,
             wheel: crate::scroll::wheel,
+            focus: crate::keys::focus,
+            key: crate::keys::key,
         };
         // SAFETY: The boxed context lives until the native surface is destroyed.
         let native = unsafe { bridge::nsh_qt_new(ROOT_ID, (&raw mut *session).cast(), callbacks) };

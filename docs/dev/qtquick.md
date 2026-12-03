@@ -34,6 +34,8 @@ Linear `backgroundImage` layers are resolved by the core (CSS's gradient line an
 
 `src/scroll.rs` gives each scroll view the core's `ScrollState`, so offsets, content size, direction and clamping come from `nsh_core::scroll`. The mouse wheel over a view moves it by the core's own amount in the same frame; a notch past either end clamps there. The core's `ScrollBy`, `ScrollContent` and `ScrollConfig` mount items drive it too. Touch dragging, momentum, snapping, indicators and list virtualization are not wired yet.
 
+`src/keys.rs` gives a press to the view it lands on and that view the keyboard focus, reported to the core as `FOCUSED`, so `focus:` styles follow it. Keys reach the focused view's `onKeyDown` / `onKeyUp` with the DOM's spelling of the key and the modifiers held. Tab traversal, IME and text fields are not wired yet.
+
 `src/text.rs` and `cpp/nsh_text_item.cpp` shape and wrap text with `QTextLayout` on the engine thread. A per-engine cache with an 8 MiB budget stores device-scaled glyph tiles keyed by the shaping font, glyph id, color and subpixel position. The final layout contains only positioned glyphs and shared tiles. `NshTextItem` uploads each distinct tile once for the current scene graph node, asks Qt to place eligible textures in its atlas, and draws at the content box's origin. The font and layout objects stay on the engine thread. A long text block can span more than one texture, with the size limit applied per glyph tile.
 
 The native test checks a colored span, mixed scripts, fallback color emoji on macOS, and visible ink more than 4096 logical points from a text block's start. See [Platforms](platforms.md) for the engine and mount contracts.

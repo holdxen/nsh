@@ -98,6 +98,11 @@ struct SurfaceCallbacks {
     // A scroll view scrolls by (`dx`, `dy`) points, positive towards the
     // start.
     void (*wheel)(void *, NshSurface *, std::uint32_t id, float dx, float dy);
+    // The focused view changed: `id` is focused (0: none).
+    void (*focus)(void *, NshSurface *, std::uint32_t id);
+    // A key went down or up on the focused view (`kind`: 1 down, 2 up).
+    void (*key)(void *, NshSurface *, std::uint32_t id, Bytes key, std::uint8_t modifiers,
+                bool repeat, std::uint8_t kind);
 };
 
 struct TextRun {

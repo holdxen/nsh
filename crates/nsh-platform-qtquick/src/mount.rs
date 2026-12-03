@@ -9,7 +9,7 @@ use nsh_core::{
     geometry::{Bounds, Point, Points, Size, point, px},
     input::{self, Press},
     keymap::Modifiers,
-    tailwind::state::PRESSED,
+    tailwind::state::{FOCUSED, PRESSED},
 };
 use nsh_engine::EngineControl;
 
@@ -29,6 +29,7 @@ struct Interaction {
     hit_slop: EdgeInsets,
     disabled: bool,
     tracks_pressed: bool,
+    tracks_focus: bool,
     size: Size<Points>,
     gradients: Option<Arc<Effects>>,
     image: crate::image::ImageState,
@@ -50,9 +51,30 @@ pub(crate) struct Mounter {
     scale: f32,
     /// The scroll views whose children moved: the surface places them.
     moved: Vec<(NodeId, f32, f32)>,
+    /// The view with the keyboard focus.
+    focused: NodeId,
 }
 
 impl Mounter {
+    /// The keyboard focus moved to `id` (0: none): the views that tracked
+    /// `FOCUSED` are told, so `:focus` styles follow it.
+    pub(crate) fn focus_changed(&mut self, control: &EngineControl, id: NodeId) {
+        let old = std::mem::replace(&mut self.focused, id);
+        if old != 0 && old != id && self.tracks_focus(old) {
+            control.set_states(old, 0);
+        }
+        if id != 0 && self.tracks_focus(id) {
+            control.set_states(id, FOCUSED);
+        }
+    }
+
+    /// Whether `id` asks for its focus to be reported (`TrackStates`).
+    pub(crate) fn tracks_focus(&self, id: NodeId) -> bool {
+        self.interactions
+            .get(id as usize)
+            .is_some_and(|item| item.tracks_focus)
+    }
+
     /// Places a scroll view's children at its offset: the surface shifts
     /// them by `(dx, dy)` from where their frames put them.
     fn move_children(&mut self, id: NodeId) {
@@ -286,7 +308,9 @@ impl Mounter {
                     continue;
                 }
                 MountItem::TrackStates { id, states } => {
-                    self.interaction(*id).tracks_pressed = states & PRESSED != 0;
+                    let item = self.interaction(*id);
+                    item.tracks_pressed = states & PRESSED != 0;
+                    item.tracks_focus = *states != 0;
                     continue;
                 }
                 MountItem::ViewProps { id, props } => {
