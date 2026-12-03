@@ -12,6 +12,7 @@
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QMimeData>
+#include <QFileDialog>
 #include <QFontMetricsF>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -1076,6 +1077,26 @@ Bytes nsh_qt_clipboard_text() {
     auto *copy = new std::uint8_t[std::size_t(text.size())];
     std::memcpy(copy, text.constData(), std::size_t(text.size()));
     return {copy, std::size_t(text.size())};
+}
+
+Bytes nsh_qt_pick_files(bool images, bool multiple) {
+    const QString filter = images
+        ? QStringLiteral("Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp);;All files (*)")
+        : QStringLiteral("All files (*)");
+    QFileDialog dialog(nullptr, images ? QStringLiteral("Open images")
+                                       : QStringLiteral("Open files"));
+    dialog.setFileMode(multiple ? QFileDialog::ExistingFiles : QFileDialog::ExistingFile);
+    dialog.setNameFilter(filter);
+    if (!dialog.exec())
+        return {nullptr, 0};
+    QByteArray joined;
+    for (const auto &path : dialog.selectedFiles()) {
+        joined.append(path.toUtf8());
+        joined.append('\0');
+    }
+    auto *copy = new std::uint8_t[std::size_t(joined.size())];
+    std::memcpy(copy, joined.constData(), std::size_t(joined.size()));
+    return {copy, std::size_t(joined.size())};
 }
 
 void nsh_qt_clipboard_set_text(Bytes text) {

@@ -194,6 +194,8 @@ Bytes nsh_qt_screenshot(NshSurface *);
 void nsh_qt_drop_bytes(const std::uint8_t *data);
 Bytes nsh_qt_clipboard_text();
 void nsh_qt_clipboard_set_text(Bytes text);
+// Paths chosen in a native file dialog, separated by NUL bytes.
+Bytes nsh_qt_pick_files(bool images, bool multiple);
 
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);

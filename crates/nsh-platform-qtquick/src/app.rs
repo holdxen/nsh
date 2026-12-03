@@ -355,6 +355,7 @@ impl Session {
             .access(),
         };
         config.clipboard = Some(Arc::new(QtClipboard));
+        config.picker = Some(Arc::new(QtPicker { surface }));
         #[cfg(feature = "dev")]
         if let Some(model) = &self.test_model {
             model.set_up_engine(&mut config);
@@ -577,6 +578,71 @@ impl nsh_core::clipboard::ClipboardBackend for QtClipboard {
     }
 }
 
+/// The native file dialog through NSH's picker API. Calls happen on the
+/// engine thread but the dialog runs on Qt's GUI thread.
+struct QtPicker {
+    surface: Surface,
+}
+
+// SAFETY: The handle only posts work through Qt's thread-safe invocation.
+unsafe impl Send for QtPicker {}
+unsafe impl Sync for QtPicker {}
+
+impl QtPicker {
+    fn pick(&self, images: bool, multiple: bool, limit: u32) -> Vec<nsh_core::picker::PickedFile> {
+        use std::{path::PathBuf, sync::mpsc};
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.surface.post(Work::Gui(Box::new(move || {
+            // SAFETY: Qt calls this on the GUI thread with a live app.
+            let bytes = unsafe { bridge::nsh_qt_pick_files(images, multiple) };
+            let paths = if bytes.is_null() {
+                Vec::new()
+            } else {
+                // SAFETY: Qt returned an owned buffer for this call.
+                unsafe { bytes.into_owned() }
+                    .split(|byte| *byte == 0)
+                    .filter(|path| !path.is_empty())
+                    .map(|path| PathBuf::from(String::from_utf8_lossy(path).into_owned()))
+                    .collect()
+            };
+            let _ = sender.send(paths);
+        })));
+        let paths = receiver.recv().unwrap_or_default();
+        use nsh_core::picker::PickedFile;
+        paths
+            .into_iter()
+            .take(limit as usize)
+            .filter_map(|path| {
+                let bytes = std::fs::read(&path).ok()?;
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let mut file = PickedFile::new(name, "", nsh_core::image::ImageData::new(bytes));
+                file.last_modified = std::fs::metadata(&path)
+                    .and_then(|meta| meta.modified())
+                    .ok();
+                Some(file)
+            })
+            .collect()
+    }
+}
+
+impl nsh_core::picker::PickerBackend for QtPicker {
+    fn pick_images(&self, request: nsh_core::picker::PickRequest) -> nsh_core::picker::PickFuture {
+        let picked = self.pick(true, request.multiple(), request.limit);
+        Box::pin(std::future::ready(picked))
+    }
+
+    fn pick_files(
+        &self,
+        request: nsh_core::picker::FilePickRequest,
+    ) -> nsh_core::picker::PickFuture {
+        let picked = self.pick(false, request.limit > 1, request.limit);
+        Box::pin(std::future::ready(picked))
+    }
+}
+
 fn input_bounds(rect: crate::bridge::Rect) -> Bounds<nsh_core::Points> {
     Bounds::new(
         point(px(rect.x), px(rect.y)),
@@ -736,6 +802,7 @@ pub(crate) enum Work {
     Mount(MountBatch),
     RequestFrame,
     Task(MainThreadTask),
+    Gui(Box<dyn FnOnce() + Send>),
     Image(crate::image::Loaded),
     #[cfg(feature = "dev")]
     Dev(Box<DevEvent>),
@@ -755,6 +822,7 @@ impl Work {
         let session = || unsafe { &*context.cast::<Session>() };
         match self {
             Self::Task(task) => task.run(),
+            Self::Gui(task) => task(),
             Self::RequestFrame => {
                 if let Some(surface) = session().surface.get() {
                     surface.request_frame();

@@ -497,6 +497,7 @@ unsafe extern "C" {
     pub(crate) fn nsh_qt_drop_bytes(data: *const u8);
     pub(crate) fn nsh_qt_clipboard_text() -> Bytes;
     pub(crate) fn nsh_qt_clipboard_set_text(text: Bytes);
+    pub(crate) fn nsh_qt_pick_files(images: bool, multiple: bool) -> Bytes;
     pub(crate) fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
     fn nsh_qt_clear(surface: Surface);
     pub(crate) fn nsh_qt_set_focus(surface: Surface, id: NodeId);

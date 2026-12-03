@@ -21,6 +21,7 @@ fn main() {
         let builder = CxxQtBuilder::new()
             .qt_module("Gui")
             .qt_module("Quick")
+            .qt_module("Widgets")
             .cpp_files([
                 "cpp/utils.cpp",
                 "cpp/nsh_text_item.cpp",
