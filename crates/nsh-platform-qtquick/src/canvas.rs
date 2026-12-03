@@ -2,7 +2,41 @@
 
 use std::fmt::Write as _;
 
-use nsh_core::canvas::{CanvasOp, Drawing, GradientShape, Num, Paint, PathOp};
+use nsh_core::{
+    canvas::{CanvasOp, Composite, Drawing, GradientShape, Num, Paint, PathOp},
+    element::PropEnum as _,
+};
+
+fn composite(value: Composite) -> &'static str {
+    match value {
+        Composite::SourceOver => "source-over",
+        Composite::SourceIn => "source-in",
+        Composite::SourceOut => "source-out",
+        Composite::SourceAtop => "source-atop",
+        Composite::DestinationOver => "destination-over",
+        Composite::DestinationIn => "destination-in",
+        Composite::DestinationOut => "destination-out",
+        Composite::DestinationAtop => "destination-atop",
+        Composite::Lighter => "lighter",
+        Composite::Copy => "copy",
+        Composite::Xor => "xor",
+        Composite::Multiply => "multiply",
+        Composite::Screen => "screen",
+        Composite::Overlay => "overlay",
+        Composite::Darken => "darken",
+        Composite::Lighten => "lighten",
+        Composite::ColorDodge => "color-dodge",
+        Composite::ColorBurn => "color-burn",
+        Composite::HardLight => "hard-light",
+        Composite::SoftLight => "soft-light",
+        Composite::Difference => "difference",
+        Composite::Exclusion => "exclusion",
+        Composite::Hue => "hue",
+        Composite::Saturation => "saturation",
+        Composite::Color => "color",
+        Composite::Luminosity => "luminosity",
+    }
+}
 
 fn num(value: nsh_core::canvas::Num) -> String {
     match value {
@@ -249,7 +283,29 @@ pub(crate) fn script(drawing: &Drawing) -> String {
                 CanvasOp::StrokeStyle(value) => paint(value)
                     .map_or_else(String::new, |value| format!("ctx.strokeStyle = {value}")),
                 CanvasOp::LineWidth(value) => format!("ctx.lineWidth = {}", num(*value)),
+                CanvasOp::LineCap(cap) => format!("ctx.lineCap = {}", text(cap.js_name())),
+                CanvasOp::LineJoin(join) => format!("ctx.lineJoin = {}", text(join.js_name())),
+                CanvasOp::MiterLimit(limit) => format!("ctx.miterLimit = {limit}"),
+                CanvasOp::LineDash(dash) => format!(
+                    "ctx.setLineDash([{}])",
+                    dash.iter()
+                        .map(|part| part.0.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                CanvasOp::LineDashOffset(value) => {
+                    format!("ctx.lineDashOffset = {}", num(*value))
+                }
                 CanvasOp::GlobalAlpha(value) => format!("ctx.globalAlpha = {}", num(*value)),
+                CanvasOp::Composite(value) => {
+                    format!("ctx.globalCompositeOperation = {}", text(composite(*value)))
+                }
+                CanvasOp::ShadowColor(color) => format!("ctx.shadowColor = {}", rgba(*color)),
+                CanvasOp::ShadowBlur(blur) => format!("ctx.shadowBlur = {}", blur.0),
+                CanvasOp::ShadowOffset(offset) => format!(
+                    "ctx.shadowOffsetX = {}; ctx.shadowOffsetY = {}",
+                    offset.x.0, offset.y.0
+                ),
                 CanvasOp::Font(font) => {
                     let family = font.family.as_deref().unwrap_or("sans-serif");
                     let css = format!(
@@ -281,8 +337,7 @@ pub(crate) fn script(drawing: &Drawing) -> String {
                 } => {
                     format!("ctx.strokeText({}, {}, {})", text(value), num(*x), num(*y))
                 }
-                // Shadows, line dash, composite modes and images stay native
-                // defaults until the QML Canvas exposes them here.
+                // Images need the app's asset policy to resolve the source.
                 _ => String::new(),
             };
         if !line.is_empty() {
@@ -290,4 +345,34 @@ pub(crate) fn script(drawing: &Drawing) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use nsh_core::{
+        canvas::LineCap,
+        element::Painter,
+        geometry::{point, px},
+        prelude::rgb,
+    };
+
+    use super::*;
+
+    #[test]
+    fn translates_style_ops() {
+        let drawing = Painter::new()
+            .line_cap(LineCap::Round)
+            .line_dash(&[px(4.0), px(2.0)])
+            .shadow(rgb(0x000000), px(3.0), point(px(1.0), px(2.0)))
+            .fill_rect(px(0.0), px(0.0), px(10.0), px(10.0))
+            .finish();
+        let script = script(&drawing);
+        assert!(script.contains("ctx.lineCap = \"round\";"), "{script}");
+        assert!(script.contains("ctx.setLineDash([4, 2]);"), "{script}");
+        assert!(script.contains("ctx.shadowBlur = 3;"), "{script}");
+        assert!(
+            script.contains("ctx.shadowOffsetX = 1; ctx.shadowOffsetY = 2;"),
+            "{script}"
+        );
+    }
 }
