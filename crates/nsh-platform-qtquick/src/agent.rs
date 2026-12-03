@@ -1,10 +1,18 @@
 //! A Qt Quick test agent: the dev server's steps act on the real Qt
 //! window through this surface. Every call happens on the Qt GUI thread.
 
-use std::{sync::mpsc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
 
 use nsh_core::{
     NodeId,
+    desktop::WindowState,
     geometry::{Bounds, Point, Points, Size, point, px, size},
 };
 use nsh_testing::{
@@ -23,9 +31,13 @@ const CLICK: Duration = Duration::from_millis(60);
 
 /// The agent's handle on one surface. Its calls are answered on the GUI
 /// thread, like a test's own events, not from the tester's worker thread.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct QtNative {
     surface: Surface,
+    /// The surface that owns the last view the agent asked about.
+    target: Arc<AtomicU64>,
+    /// The window root a step targets (`0` is the host surface).
+    window: Arc<AtomicU64>,
 }
 
 // SAFETY: The agent only posts work through Qt's thread-safe invocation;
@@ -35,7 +47,15 @@ unsafe impl Sync for QtNative {}
 
 impl QtNative {
     pub(crate) fn new(surface: Surface) -> Self {
-        Self { surface }
+        Self {
+            surface,
+            target: Arc::default(),
+            window: Arc::default(),
+        }
+    }
+
+    fn surface(&self) -> Surface {
+        Surface::from_usize(self.target.load(Ordering::Relaxed) as usize).unwrap_or(self.surface)
     }
 
     fn on_main<R: Send + 'static>(
@@ -52,46 +72,52 @@ impl QtNative {
     }
 
     fn pointer(&self, kind: u8, at: Point<Points>) -> Result<(), String> {
-        self.on_main(move |session| {
-            if let Some(surface) = session.surface() {
-                unsafe { bridge::nsh_qt_pointer(surface, kind, at.x.0, at.y.0) };
-            }
-        })
+        let surface = self.surface();
+        self.on_main(move |_| unsafe { bridge::nsh_qt_pointer(surface, kind, at.x.0, at.y.0) })
     }
 
     fn key_text(&self, text: &str, kind: u8) -> Result<(), String> {
         let bytes = text.as_bytes().to_vec();
-        self.on_main(move |session| {
-            if let Some(surface) = session.surface() {
-                unsafe { bridge::nsh_qt_key(surface, Bytes::from(bytes.as_slice()), kind) };
-            }
+        let surface = self.surface();
+        self.on_main(move |_| unsafe {
+            bridge::nsh_qt_key(surface, Bytes::from(bytes.as_slice()), kind)
         })
     }
 }
 
 impl Native for QtNative {
     fn bounds(&self, id: NodeId) -> Option<Bounds<Points>> {
-        self.on_main(move |session| {
-            let surface = session.surface()?;
-            let mut rect = bridge::Rect::default();
-            // SAFETY: The GUI thread calls into the live Qt surface.
-            unsafe { bridge::nsh_qt_bounds(surface, id, &mut rect) }.then(|| {
-                Bounds::new(
-                    point(px(rect.x), px(rect.y)),
-                    size(px(rect.width), px(rect.height)),
-                )
+        let primary = self.surface();
+        let found = self
+            .on_main(move |session| {
+                let _ = session;
+                let mut rect = bridge::Rect::default();
+                let mut owner = std::ptr::null();
+                // SAFETY: The GUI thread calls into the live Qt surface. The
+                // owner is the surface that actually shows this view.
+                let found = unsafe { bridge::nsh_qt_bounds(primary, id, &mut rect, &mut owner) };
+                found.then_some((rect, owner as usize))
             })
+            .ok()
+            .flatten();
+        found.map(|(rect, owner)| {
+            if owner != 0 {
+                self.target.store(owner as u64, Ordering::Relaxed);
+            }
+            Bounds::new(
+                point(px(rect.x), px(rect.y)),
+                size(px(rect.width), px(rect.height)),
+            )
         })
-        .ok()
-        .flatten()
     }
 
     fn viewport(&self) -> Size<Points> {
-        self.on_main(|session| {
-            session.surface().map_or_else(Size::default, |surface| {
-                let metrics = surface.metrics();
-                size(px(metrics.width), px(metrics.height))
-            })
+        let surface = self.surface();
+        self.on_main(move |session| {
+            let _ = session;
+            // SAFETY: The GUI thread calls into the live Qt surface.
+            let metrics = unsafe { bridge::nsh_qt_metrics(surface) };
+            size(px(metrics.width), px(metrics.height))
         })
         .unwrap_or_default()
     }
@@ -111,10 +137,9 @@ impl Native for QtNative {
     fn scroll(&self, at: Point<Points>, delta: Point<Points>) {
         // The agent's delta grows towards the end; the bridge's grows
         // towards the start, so the signs are inverted here.
-        let _ = self.on_main(move |session| {
-            if let Some(surface) = session.surface() {
-                unsafe { bridge::nsh_qt_scroll(surface, at.x.0, at.y.0, -delta.x.0, -delta.y.0) };
-            }
+        let surface = self.surface();
+        let _ = self.on_main(move |_| unsafe {
+            bridge::nsh_qt_scroll(surface, at.x.0, at.y.0, -delta.x.0, -delta.y.0)
         });
     }
 
@@ -179,11 +204,32 @@ impl Native for QtNative {
         false
     }
 
+    fn target_window(&self, window: NodeId) -> Result<(), String> {
+        let surface = if window == nsh_core::ROOT_ID {
+            self.surface
+        } else {
+            let found = self.on_main(move |session| session.window_surface(window))?;
+            found.ok_or_else(|| format!("window {window} is not open"))?
+        };
+        self.target
+            .store(surface.as_usize() as u64, Ordering::Relaxed);
+        self.window.store(window as u64, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn window_state(&self, root: NodeId) -> Result<Option<WindowState>, String> {
+        self.on_main(move |session| session.window_state(root))
+    }
+
+    fn press_window_close(&self, window: NodeId) -> Result<(), String> {
+        self.on_main(move |session| session.close_window(window))??;
+        Ok(())
+    }
+
     fn screenshot(&self) -> Result<Vec<u8>, String> {
-        let bytes = self.on_main(|session| {
-            let Some(surface) = session.surface() else {
-                return Vec::new();
-            };
+        let surface = self.surface();
+        let bytes = self.on_main(move |session| {
+            let _ = session;
             // SAFETY: The GUI thread calls into the live Qt surface. The
             // returned PNG buffer is owned by the caller.
             unsafe { bridge::nsh_qt_screenshot(surface).into_owned() }

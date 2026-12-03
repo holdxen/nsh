@@ -376,11 +376,6 @@ impl Session {
         self.mounter.replace(Mounter::default());
     }
 
-    #[cfg(feature = "dev")]
-    pub(crate) fn surface(&self) -> Option<Surface> {
-        self.surface.get()
-    }
-
     pub(crate) fn scale(&self) -> f32 {
         f32::from_bits(self.scale.load(Ordering::Relaxed))
     }
@@ -407,6 +402,30 @@ impl Session {
             }
         }
     }
+    #[cfg(feature = "dev")]
+    pub(crate) fn window_state(
+        &self,
+        root: nsh_core::NodeId,
+    ) -> Option<nsh_core::desktop::WindowState> {
+        self.windows.borrow().state_of(root)
+    }
+
+    #[cfg(feature = "dev")]
+    pub(crate) fn window_surface(&self, root: nsh_core::NodeId) -> Option<crate::bridge::Surface> {
+        self.windows.borrow().surface_of(root)
+    }
+
+    #[cfg(feature = "dev")]
+    pub(crate) fn close_window(&self, root: nsh_core::NodeId) -> Result<(), String> {
+        let Some(control) = self.control() else {
+            return Err("the app's engine is not running".into());
+        };
+        self.with_windows(|windows| {
+            windows.request(&control, root, &nsh_core::desktop::WindowRequest::Close)
+        });
+        Ok(())
+    }
+
     pub(crate) fn control(&self) -> Option<EngineControl> {
         self.engine.borrow().as_ref().map(Engine::control)
     }

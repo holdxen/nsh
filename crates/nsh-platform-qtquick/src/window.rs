@@ -39,6 +39,21 @@ pub(crate) struct Windows {
 }
 
 impl Windows {
+    /// The surface showing the window whose root is `root`.
+    #[cfg(feature = "dev")]
+    pub(crate) fn surface_of(&self, root: NodeId) -> Option<Surface> {
+        let host = self.hosts.get(&root)?;
+        // SAFETY: The window is live until its root is deleted.
+        NonNull::new(unsafe { bridge::nsh_qt_window_surface(host.raw) })
+            .and_then(|ptr| Surface::from_raw(ptr.as_ptr().cast()))
+    }
+
+    /// The state of the window whose root is `root`, if it is open.
+    #[cfg(feature = "dev")]
+    pub(crate) fn state_of(&self, root: NodeId) -> Option<nsh_core::desktop::WindowState> {
+        self.hosts.get(&root).map(|host| host.state)
+    }
+
     /// Windows created while a command is being applied join this table.
     pub(crate) fn merge(&mut self, other: Windows) {
         self.hosts.extend(other.hosts);

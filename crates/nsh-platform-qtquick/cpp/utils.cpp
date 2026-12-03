@@ -103,6 +103,10 @@ struct NshItemTable {
         return it == roots.end() ? nullptr : it->second;
     }
 
+    NshItem *nodeFor(std::uint32_t id) const {
+        return id < nodes.size() ? nodes[id].get() : nullptr;
+    }
+
     QQuickItem *parentFor(std::uint32_t id) const {
         if (auto *root = rootFor(id))
             return root;
@@ -606,6 +610,10 @@ void nsh_qt_window_delete(NshWindow *window) {
     delete window;
 }
 
+NshSurface *nsh_qt_window_surface(NshWindow *window) {
+    return window ? window->surface.get() : nullptr;
+}
+
 void nsh_qt_window_set_title(NshWindow *window, Bytes title) {
     window->window->setTitle(QString::fromUtf8(reinterpret_cast<const char *>(title.data),
                                                int(title.len)));
@@ -697,13 +705,23 @@ void nsh_qt_window_center(NshWindow *window, int display) {
                                       size));
 }
 
-bool nsh_qt_bounds(NshSurface *surface, std::uint32_t id, Rect *out) {
+bool nsh_qt_bounds(NshSurface *surface, std::uint32_t id, Rect *out,
+                   const NshSurface **owner) {
     if (!surface || !out)
         return false;
-    QQuickItem *item = surface->nodeFor(id);
-    if (!item)
+    auto *item = surface->table->nodeFor(id);
+    if (!item || !item->isVisible())
         return false;
-    const auto rect = surface->mapRectFromItem(item, item->boundingRect());
+    auto *owning = surface;
+    for (auto *parent = item->parentItem(); parent; parent = parent->parentItem()) {
+        if (auto *candidate = dynamic_cast<NshSurface *>(parent)) {
+            owning = candidate;
+            break;
+        }
+    }
+    if (owner)
+        *owner = owning;
+    const auto rect = owning->mapRectFromItem(item, item->boundingRect());
     *out = {float(rect.x()), float(rect.y()), float(rect.width()), float(rect.height())};
     return true;
 }

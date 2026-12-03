@@ -149,6 +149,7 @@ NshWindow *nsh_qt_window_new(NshSurface *primary, std::uint32_t root, Bytes titl
                              int height, void *context, SurfaceCallbacks callbacks,
                              WindowClosed closed);
 void nsh_qt_window_delete(NshWindow *);
+NshSurface *nsh_qt_window_surface(NshWindow *);
 void nsh_qt_window_set_title(NshWindow *, Bytes title);
 void nsh_qt_window_set_visible(NshWindow *, bool visible);
 void nsh_qt_window_focus(NshWindow *);
@@ -169,7 +170,7 @@ void nsh_qt_window_center(NshWindow *, int display);
 // coordinates; pointer kinds are 1 down, 2 move, 3 up, 4 cancel. Key kinds
 // are 1 down, 2 up. The screenshot is an owned PNG buffer, freed with
 // `nsh_qt_drop_bytes`.
-bool nsh_qt_bounds(NshSurface *, std::uint32_t id, Rect *bounds);
+bool nsh_qt_bounds(NshSurface *, std::uint32_t id, Rect *bounds, const NshSurface **owner);
 void nsh_qt_pointer(NshSurface *, std::uint8_t kind, float x, float y);
 void nsh_qt_key(NshSurface *, Bytes key, std::uint8_t kind);
 void nsh_qt_scroll(NshSurface *, float x, float y, float dx, float dy);

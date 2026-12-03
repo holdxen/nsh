@@ -292,6 +292,16 @@ impl Surface {
         NonNull::new(native).map(Self)
     }
 
+    #[cfg(feature = "dev")]
+    pub(crate) fn as_usize(self) -> usize {
+        self.0.as_ptr() as usize
+    }
+
+    #[cfg(feature = "dev")]
+    pub(crate) fn from_usize(raw: usize) -> Option<Self> {
+        NonNull::new(raw as *mut c_void).map(|ptr| Self(ptr.cast()))
+    }
+
     pub(crate) fn metrics(self) -> SurfaceMetrics {
         // SAFETY: The owner reads these metrics on the GUI thread.
         unsafe { nsh_qt_metrics(self) }
@@ -434,6 +444,8 @@ unsafe extern "C" {
         closed: extern "C" fn(*mut c_void, NodeId, u8),
     ) -> *mut NativeWindow;
     pub(crate) fn nsh_qt_window_delete(window: Window);
+    #[cfg(feature = "dev")]
+    pub(crate) fn nsh_qt_window_surface(window: Window) -> *mut c_void;
     pub(crate) fn nsh_qt_window_set_title(window: Window, title: Bytes);
     pub(crate) fn nsh_qt_window_set_visible(window: Window, visible: bool);
     pub(crate) fn nsh_qt_window_focus(window: Window);
@@ -452,7 +464,12 @@ unsafe extern "C" {
     pub(crate) fn nsh_qt_window_set_frame(window: Window, system_frame: bool);
     pub(crate) fn nsh_qt_window_center(window: Window, display: i32);
     #[cfg(feature = "dev")]
-    pub(crate) fn nsh_qt_bounds(surface: Surface, id: NodeId, bounds: *mut Rect) -> bool;
+    pub(crate) fn nsh_qt_bounds(
+        surface: Surface,
+        id: NodeId,
+        bounds: *mut Rect,
+        owner: *mut *const NativeSurface,
+    ) -> bool;
     #[cfg(feature = "dev")]
     pub(crate) fn nsh_qt_pointer(surface: Surface, kind: u8, x: f32, y: f32);
     #[cfg(feature = "dev")]
@@ -463,7 +480,7 @@ unsafe extern "C" {
     pub(crate) fn nsh_qt_screenshot(surface: Surface) -> Bytes;
     #[cfg(feature = "dev")]
     pub(crate) fn nsh_qt_drop_bytes(data: *const u8);
-    fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
+    pub(crate) fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
     fn nsh_qt_clear(surface: Surface);
     fn post_to_main_thread(
         surface: Surface,
