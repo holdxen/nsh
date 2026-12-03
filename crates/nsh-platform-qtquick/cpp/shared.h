@@ -192,6 +192,8 @@ void nsh_qt_key(NshSurface *, Bytes key, std::uint8_t kind);
 void nsh_qt_scroll(NshSurface *, float x, float y, float dx, float dy);
 Bytes nsh_qt_screenshot(NshSurface *);
 void nsh_qt_drop_bytes(const std::uint8_t *data);
+Bytes nsh_qt_clipboard_text();
+void nsh_qt_clipboard_set_text(Bytes text);
 
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);

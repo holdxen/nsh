@@ -354,6 +354,7 @@ impl Session {
             }
             .access(),
         };
+        config.clipboard = Some(Arc::new(QtClipboard));
         #[cfg(feature = "dev")]
         if let Some(model) = &self.test_model {
             model.set_up_engine(&mut config);
@@ -553,6 +554,27 @@ pub(crate) extern "C" fn input_composition(
             ("text", PayloadValue::Str(text)),
         ]),
     );
+}
+
+/// The platform clipboard behind `nsh/clipboard` calls.
+struct QtClipboard;
+
+impl nsh_core::clipboard::ClipboardBackend for QtClipboard {
+    fn text(&self) -> Option<String> {
+        // SAFETY: Qt returns an owned buffer for this call.
+        unsafe {
+            let bytes = bridge::nsh_qt_clipboard_text();
+            if bytes.is_null() {
+                return None;
+            }
+            String::from_utf8(bytes.into_owned()).ok()
+        }
+    }
+
+    fn set_text(&self, text: Option<String>) {
+        // SAFETY: The bytes live for this synchronous call.
+        unsafe { bridge::nsh_qt_clipboard_set_text(text.as_deref().unwrap_or("").into()) };
+    }
 }
 
 fn input_bounds(rect: crate::bridge::Rect) -> Bounds<nsh_core::Points> {

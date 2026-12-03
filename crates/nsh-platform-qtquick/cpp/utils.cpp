@@ -10,6 +10,8 @@
 #include <QBuffer>
 
 #include <QGuiApplication>
+#include <QClipboard>
+#include <QMimeData>
 #include <QFontMetricsF>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -1062,6 +1064,29 @@ Bytes nsh_qt_screenshot(NshSurface *surface) {
 
 void nsh_qt_drop_bytes(const std::uint8_t *data) {
     delete[] data;
+}
+
+Bytes nsh_qt_clipboard_text() {
+    auto *clipboard = QGuiApplication::clipboard();
+    if (!clipboard)
+        return {nullptr, 0};
+    const QByteArray text = clipboard->text().toUtf8();
+    if (text.isEmpty())
+        return {nullptr, 0};
+    auto *copy = new std::uint8_t[std::size_t(text.size())];
+    std::memcpy(copy, text.constData(), std::size_t(text.size()));
+    return {copy, std::size_t(text.size())};
+}
+
+void nsh_qt_clipboard_set_text(Bytes text) {
+    auto *clipboard = QGuiApplication::clipboard();
+    if (!clipboard)
+        return;
+    if (!text.data || text.len == 0) {
+        clipboard->clear();
+        return;
+    }
+    clipboard->setText(QString::fromUtf8(reinterpret_cast<const char *>(text.data), int(text.len)));
 }
 
 void nsh_qt_window_attention(NshWindow *window, bool critical) {

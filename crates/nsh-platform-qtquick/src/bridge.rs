@@ -21,12 +21,15 @@ impl Bytes {
     /// # Safety
     /// `data` must point to `len` bytes of UTF-8 that stay alive for the
     /// call, as Qt lends them.
+    pub(crate) fn is_null(&self) -> bool {
+        self.data.is_null()
+    }
+
     pub(crate) unsafe fn as_slice(&self) -> &[u8] {
         // SAFETY: The caller vouches for the pointer and its lifetime.
         unsafe { std::slice::from_raw_parts(self.data, self.len) }
     }
 
-    #[cfg(feature = "dev")]
     pub(crate) unsafe fn into_owned(self) -> Vec<u8> {
         // SAFETY: Qt hands us an owned buffer for one call, freed below.
         let bytes = unsafe { self.as_slice() }.to_vec();
@@ -491,8 +494,9 @@ unsafe extern "C" {
     pub(crate) fn nsh_qt_scroll(surface: Surface, x: f32, y: f32, dx: f32, dy: f32);
     #[cfg(feature = "dev")]
     pub(crate) fn nsh_qt_screenshot(surface: Surface) -> Bytes;
-    #[cfg(feature = "dev")]
     pub(crate) fn nsh_qt_drop_bytes(data: *const u8);
+    pub(crate) fn nsh_qt_clipboard_text() -> Bytes;
+    pub(crate) fn nsh_qt_clipboard_set_text(text: Bytes);
     pub(crate) fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
     fn nsh_qt_clear(surface: Surface);
     pub(crate) fn nsh_qt_set_focus(surface: Surface, id: NodeId);
