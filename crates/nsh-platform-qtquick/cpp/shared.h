@@ -9,6 +9,11 @@ struct GlyphCache;
 struct PreparedText;
 struct TextPaint;
 
+struct ImageData {
+    const std::uint8_t *rgba;
+    std::uint32_t width, height, stride;
+};
+
 // The wire types mirror bridge.rs. All slices are borrowed for the call.
 struct Bytes {
     const std::uint8_t *data;
@@ -20,7 +25,7 @@ struct Rect {
 };
 
 enum class MountKind : std::uint8_t {
-    View, Text, Insert, Remove, Delete, Frame, Style, Content, Pointer, Overflow, Gradients,
+    View, Text, Insert, Remove, Delete, Frame, Style, Content, Pointer, Overflow, Gradients, Image,
 };
 
 struct Decoration {
@@ -124,6 +129,7 @@ void nsh_qt_clear(NshSurface *);
 void post_to_main_thread(NshSurface *, void *task, void (*call)(void *, void *), void (*drop)(void *));
 bool nsh_qt_apply(NshSurface *, const MountOp *, std::size_t, const VisualStyle *, const Transform *, Gradients);
 void nsh_qt_request_frame(NshSurface *);
+bool nsh_qt_image(NshSurface *, std::uint32_t id, ImageData pixels, Rect bounds);
 PreparedText *nsh_qt_prepare_text(const Paragraph &);
 void nsh_qt_drop_text(PreparedText *);
 TextMeasure nsh_qt_measure_text(PreparedText *, float width);

@@ -1,5 +1,6 @@
 #include "utils.h"
 #include "nsh_text_item.h"
+#include "nsh_image_item.h"
 
 #include <QGuiApplication>
 #include <QMouseEvent>
@@ -198,6 +199,10 @@ private:
         callbacks.metrics(context, metrics());
     }
 
+public:
+    NshItem *nodeFor(std::uint32_t id) { return node(id); }
+
+private:
     NshItem *node(std::uint32_t id) const {
         return id < nodes.size() ? nodes[id].get() : nullptr;
     }
@@ -268,6 +273,8 @@ private:
         }
         case MountKind::Gradients:
             item->setGradients(op.before ? gradients.layers + op.style : nullptr, op.before, gradients.stops);
+            break;
+        case MountKind::Image:
             break;
         case MountKind::Content:
             if (auto *text = dynamic_cast<NshTextItem *>(item))
@@ -379,4 +386,17 @@ bool nsh_qt_apply(NshSurface *surface, const MountOp *ops, std::size_t count, co
 
 void nsh_qt_request_frame(NshSurface *surface) {
     surface->requestFrame();
+}
+
+bool nsh_qt_image(NshSurface *surface, std::uint32_t id, ImageData pixels, Rect bounds) {
+    auto *item = surface->nodeFor(id);
+    if (!item)
+        return false;
+    if (!pixels.rgba || !pixels.width || !pixels.height)
+        return false;
+    ImagePixels picture{QImage(pixels.rgba, int(pixels.width), int(pixels.height),
+                               int(pixels.stride), QImage::Format_RGBA8888)
+                            .copy()};
+    item->setPicture(&picture, id, QRectF(bounds.x, bounds.y, bounds.width, bounds.height));
+    return true;
 }

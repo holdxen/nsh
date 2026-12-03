@@ -5,16 +5,20 @@
 #include <QQuickItem>
 
 class NshDecoration;
+class NshImageItem;
 class NshTransform;
 class NshGradient;
 
 QColor nshColor(std::uint32_t rgba);
+
+struct ImagePixels;
 
 class NshItem : public QQuickItem {
 public:
     explicit NshItem(std::uint32_t id);
     void setDecoration(const Decoration &style);
     void setGradients(const GradientLayer *layers, std::size_t count, const GradientStop *stops);
+    void setPicture(const ImagePixels *picture, std::size_t key, QRectF bounds);
     void setTransform(const Transform *style);
     void reparentTo(QQuickItem *parent);
     bool hasTransformedChildren() const;
@@ -36,6 +40,7 @@ private:
     NshDecoration *background = nullptr;
     NshDecoration *border = nullptr;
     NshGradient *gradient = nullptr;
+    NshImageItem *image = nullptr;
     Decoration decoration{};
     void updateBackground();
 };

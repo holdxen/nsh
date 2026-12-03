@@ -16,6 +16,7 @@ use std::{
 use nsh_core::{
     MountBatch, NO_NATIVE_HEADER, ROOT_ID,
     geometry::{Size, px},
+    image::loader::{AssetBase, Context},
     main_thread::MainThreadTask,
     platform::{ColorScheme, Environment, Idiom, Os},
 };
@@ -35,6 +36,8 @@ pub struct AppOptions {
     pub title: String,
     /// The initial content width and height.
     pub size: (u32, u32),
+    /// Where a packaged app's bundled `asset:/` files are.
+    pub asset_base: Option<AssetBase>,
 }
 
 impl Default for AppOptions {
@@ -42,6 +45,7 @@ impl Default for AppOptions {
         Self {
             title: String::new(),
             size: (800, 600),
+            asset_base: None,
         }
     }
 }
@@ -97,6 +101,12 @@ impl AppView {
         };
     }
 
+    /// Where bundled `asset:/` files are, before [`Self::load`]: the
+    /// app's images resolve them.
+    pub fn set_asset_base(&mut self, base: Option<AssetBase>) {
+        self.session.asset_base = base;
+    }
+
     /// Starts a single-surface app, replacing the app previously loaded here.
     /// The surface supplies its viewport, desktop environment and header metrics.
     pub fn load(&mut self, mut config: EngineConfig) -> io::Result<()> {
@@ -122,8 +132,18 @@ impl AppView {
         self.session
             .scale
             .store(env.pixel_ratio.to_bits(), Ordering::Relaxed);
+        self.session.access = match &config.app {
+            nsh_engine::App::Js(bundle) => bundle.policy.access(),
+            nsh_engine::App::Rust(root) => nsh_engine::Policy {
+                declared: root.capabilities_ref().cloned(),
+                ..nsh_engine::Policy::default()
+            }
+            .access(),
+        };
         let scale = self.session.scale.clone();
         let engine = Engine::start(config, move || QtTextEngine::new(scale), Sink(self.surface))?;
+        self.session.image_cache = engine.image_cache();
+        self.session.media_files = engine.media_files();
         *self.session.engine.borrow_mut() = Some(engine);
         Ok(())
     }
@@ -226,16 +246,61 @@ pub fn run_app(options: AppOptions, config: EngineConfig) -> io::Result<()> {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct Session {
     engine: RefCell<Option<Engine>>,
     pub(crate) mounter: RefCell<Mounter>,
     surface: Cell<Option<Surface>>,
     environment: Cell<Environment>,
     scale: Arc<AtomicU32>,
+    asset_base: Option<AssetBase>,
+    access: nsh_core::access::Access,
+    media_files: Arc<nsh_core::access::MediaFiles>,
+    image_cache: Option<nsh_core::image::DiskCache>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            engine: RefCell::default(),
+            mounter: RefCell::default(),
+            surface: Cell::default(),
+            environment: Cell::default(),
+            scale: Arc::default(),
+            asset_base: None,
+            access: nsh_core::access::Access::all(),
+            media_files: Arc::default(),
+            image_cache: None,
+        }
+    }
 }
 
 impl Session {
+    pub(crate) fn scale(&self) -> f32 {
+        f32::from_bits(self.scale.load(Ordering::Relaxed))
+    }
+
+    /// What a view's image load goes through.
+    pub(crate) fn image_context(&self, remote: bool) -> Context {
+        Context {
+            asset_base: self.asset_base.clone(),
+            read_asset: None,
+            access: Arc::new(self.access.clone()),
+            media_files: self.media_files.clone(),
+            disk: remote.then(|| self.image_cache.clone()).flatten(),
+            transport: None,
+        }
+    }
+
+    /// A sender for a load's result that reaches this surface's GUI
+    /// thread from any loader thread.
+    pub(crate) fn poster(&self) -> impl Fn(crate::image::Loaded) + Send + Copy + 'static {
+        let surface = self.surface.get();
+        move |loaded| {
+            if let Some(surface) = surface {
+                surface.post(Work::Image(loaded));
+            }
+        }
+    }
     pub(crate) fn control(&self) -> Option<EngineControl> {
         self.engine.borrow().as_ref().map(Engine::control)
     }
@@ -303,6 +368,7 @@ pub(crate) enum Work {
     Mount(MountBatch),
     RequestFrame,
     Task(MainThreadTask),
+    Image(crate::image::Loaded),
 }
 
 impl Work {
@@ -320,7 +386,13 @@ impl Work {
             Self::Mount(batch) => {
                 let cx = session();
                 if let (Some(surface), Some(control)) = (cx.surface.get(), cx.control()) {
-                    cx.mounter.borrow_mut().apply(surface, &control, &batch);
+                    cx.mounter.borrow_mut().apply(surface, &control, &batch, cx);
+                }
+            }
+            Self::Image(loaded) => {
+                let cx = session();
+                if let (Some(surface), Some(control)) = (cx.surface.get(), cx.control()) {
+                    cx.mounter.borrow_mut().image(surface, &control, loaded);
                 }
             }
         }

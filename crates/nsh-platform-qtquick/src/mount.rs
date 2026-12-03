@@ -30,6 +30,7 @@ struct Interaction {
     tracks_pressed: bool,
     size: Size<Points>,
     gradients: Option<Arc<Effects>>,
+    image: crate::image::ImageState,
 }
 
 #[derive(Default)]
@@ -41,6 +42,7 @@ pub(crate) struct Mounter {
     stops: Vec<GradientStop>,
     interactions: Vec<Interaction>,
     press: Option<Press<NodeId>>,
+    scale: f32,
 }
 
 impl Mounter {
@@ -53,7 +55,14 @@ impl Mounter {
         &mut self.interactions[index]
     }
 
-    pub(crate) fn apply(&mut self, surface: Surface, control: &EngineControl, batch: &MountBatch) {
+    pub(crate) fn apply(
+        &mut self,
+        surface: Surface,
+        control: &EngineControl,
+        batch: &MountBatch,
+        session: &crate::app::Session,
+    ) {
+        self.scale = session.scale();
         for item in &batch.items {
             let op = match item {
                 MountItem::Create { id, kind } => {
@@ -80,11 +89,28 @@ impl Mounter {
                     MountOp::new(Kind::Delete, *id)
                 }
                 MountItem::Frame { id, frame } => {
-                    let item = self.interaction(*id);
-                    let size_changed = item.size != frame.size;
-                    item.size = frame.size;
-                    if size_changed && item.gradients.is_some() {
+                    let scale = self.scale;
+                    let size_changed = self.interaction(*id).size != frame.size;
+                    self.interaction(*id).size = frame.size;
+                    if size_changed && self.interaction(*id).gradients.is_some() {
                         self.update_gradients(*id);
+                    }
+                    let item = self.interaction(*id);
+                    if size_changed && item.image.has_source() {
+                        item.image.resize(frame.size, scale);
+                        if let Some((request, generation)) =
+                            item.image.request(&session.image_context(true))
+                        {
+                            let post = session.poster();
+                            let id = *id;
+                            item.image.ticket = Some(crate::image::start(request, move |result| {
+                                post(crate::image::Loaded {
+                                    id,
+                                    generation,
+                                    result,
+                                })
+                            }));
+                        }
                     }
                     MountOp {
                         rect: (*frame).into(),
@@ -138,6 +164,32 @@ impl Mounter {
                         ..MountOp::new(Kind::Style, *id)
                     }
                 }
+                MountItem::Image {
+                    id,
+                    source,
+                    resize_mode,
+                    ..
+                } => {
+                    let scale = self.scale;
+                    let item = self.interaction(*id);
+                    let size = item.size;
+                    item.image
+                        .mount(*id, source.clone(), *resize_mode, size, scale);
+                    if let Some((request, generation)) =
+                        item.image.request(&session.image_context(true))
+                    {
+                        let post = session.poster();
+                        let id = *id;
+                        item.image.ticket = Some(crate::image::start(request, move |result| {
+                            post(crate::image::Loaded {
+                                id,
+                                generation,
+                                result,
+                            })
+                        }));
+                    }
+                    MountOp::new(Kind::Image, *id)
+                }
                 MountItem::Text {
                     id,
                     layout,
@@ -152,6 +204,7 @@ impl Mounter {
                 },
                 MountItem::Events { id, events } => {
                     self.interaction(*id).events = *events;
+                    self.interaction(*id).image.events = *events;
                     continue;
                 }
                 MountItem::TrackStates { id, states } => {
@@ -361,4 +414,48 @@ pub(crate) extern "C" fn pointer(context: *mut c_void, event: &PointerEvent) -> 
     cx.control().map_or(0, |control| {
         cx.mounter.borrow_mut().pointer(&control, event, hits)
     })
+}
+
+impl Mounter {
+    /// A load of a view's image finished: show the picture where the fit
+    /// puts it, and report the load.
+    pub(crate) fn image(
+        &mut self,
+        surface: Surface,
+        control: &EngineControl,
+        loaded: crate::image::Loaded,
+    ) {
+        let Some(item) = self.interactions.get_mut(loaded.id as usize) else {
+            return;
+        };
+        let id = item.image.id;
+        let events = item.image.events;
+        let _ = events;
+        match loaded.result {
+            Ok((picture, lease)) => {
+                if !item.image.accept(loaded.generation, picture, lease) {
+                    return;
+                }
+                let natural = item.image.natural();
+                if let Some((picture, bounds)) = item.image.shown() {
+                    let pixels = picture.pixels();
+                    let _ = surface.image(
+                        id,
+                        pixels.rgba.as_ptr(),
+                        (pixels.width, pixels.height),
+                        bounds,
+                    );
+                }
+                for (kind, payload) in item.image.report(Ok(natural)) {
+                    control.dispatch_event(id, kind, payload);
+                }
+            }
+            Err(message) => {
+                log::warn!("image failed: {message}");
+                for (kind, payload) in item.image.report(Err(&message)) {
+                    control.dispatch_event(id, kind, payload);
+                }
+            }
+        }
+    }
 }

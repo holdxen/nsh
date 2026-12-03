@@ -3,9 +3,9 @@
 use std::{ffi::c_void, panic, ptr::NonNull};
 
 use nsh_core::{
-    PressEvent,
-    element::Root,
-    geometry::{deg, percentage},
+    PressEvent, ResizeMode,
+    element::{ImageSrc, Root},
+    geometry::{DevicePixels, Size, deg, percentage},
     prelude::*,
 };
 use nsh_engine::EngineConfig;
@@ -246,6 +246,63 @@ fn GradientView() -> impl IntoElement {
         )
 }
 
+// A 32×16 picture: left half red, right half blue.
+fn rgba_picture() -> ImageSrc {
+    let mut pixels = Vec::with_capacity(32 * 16 * 4);
+    for _ in 0..16 {
+        for x in 0..32 {
+            let red = x < 16;
+            pixels.extend_from_slice(if red {
+                &[220, 40, 60, 255]
+            } else {
+                &[40, 100, 220, 255]
+            });
+        }
+    }
+    ImageSrc::rgba(32, 16, pixels)
+}
+
+#[component]
+fn Pictures() -> impl IntoElement {
+    let fitted = signal(false);
+    let loaded = signal(false);
+    view()
+        .flex_1()
+        .bg(rgb(0xffffff))
+        .child(
+            image(rgba_picture())
+                .w(px(80.0))
+                .h(px(80.0))
+                .object_fit(move || {
+                    if fitted.get() {
+                        ResizeMode::Contain
+                    } else {
+                        ResizeMode::Cover
+                    }
+                })
+                .on_load(move |_: &Size<DevicePixels>| loaded.set(true)),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(4.0))
+                .top(px(4.0))
+                .w(px(7.0))
+                .h(px(7.0))
+                .bg(move || rgb(if loaded.get() { 0x1f8f4e } else { 0xf0c0c0 })),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(120.0))
+                .top(px(60.0))
+                .w(px(16.0))
+                .h(px(16.0))
+                .bg(rgb(0x223344))
+                .on_press(move |_: &()| fitted.set(true)),
+        )
+}
+
 unsafe extern "C" {
     fn nsh_qt_test_host(
         context: *mut c_void,
@@ -264,6 +321,33 @@ unsafe extern "C" {
         color: u32,
         tolerance: u32,
     ) -> bool;
+}
+
+fn shows_pictures(window: NonNull<c_void>, parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 240, 90);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<Pictures>())).unwrap();
+    let pixel = |x, y, color| {
+        // SAFETY: The test runs on the GUI thread with a live window.
+        assert!(unsafe { nsh_qt_test_color(window, x, y, color) });
+    };
+    // The surface starts at (16, 12): the 80×80 picture box fills with
+    // `cover`, its halves split down the middle.
+    pixel(40, 50, 0xdc283c);
+    pixel(86, 50, 0x2864dc);
+    // The load reported, so the indicator turned green.
+    pixel(23, 19, 0x1f8f4e);
+    // Outside the picture is the root's white.
+    pixel(150, 20, 0xffffff);
+    // `contain` inside the square box leaves the top strip white.
+    // SAFETY: The Qt test event targets this test's live window.
+    unsafe { nsh_qt_test_click(window, 144, 80) };
+    pixel(40, 20, 0xffffff);
+    pixel(40, 50, 0xdc283c);
 }
 
 fn embedded_apps_share_a_window(
@@ -462,6 +546,7 @@ extern "C" fn test(
     let result = panic::catch_unwind(|| {
         embedded_apps_share_a_window(window, left, right);
         gradient_backgrounds(window, left);
+        shows_pictures(window, left);
         draws_view_decorations(window, left);
         transform_paint_and_input(window, left);
         draws_positioned_glyphs(window, left);

@@ -57,6 +57,7 @@ pub(crate) enum MountKind {
     Pointer,
     Overflow,
     Gradients,
+    Image,
 }
 
 #[repr(C)]
@@ -285,6 +286,24 @@ impl Surface {
         }
     }
 
+    /// Hands a view's picture to it: straight RGBA and where it goes.
+    pub(crate) fn image(
+        self,
+        id: NodeId,
+        rgba: *const u8,
+        size: (u32, u32),
+        bounds: Bounds<Points>,
+    ) -> bool {
+        let pixels = ImageData {
+            rgba,
+            width: size.0,
+            height: size.1,
+            stride: size.0 * 4,
+        };
+        // SAFETY: The GUI thread reads the pixels during this call.
+        unsafe { nsh_qt_image(self, id, pixels, bounds.into()) }
+    }
+
     pub(crate) fn request_frame(self) {
         // SAFETY: The GUI thread calls this within the surface's lifetime.
         unsafe { nsh_qt_request_frame(self) };
@@ -315,6 +334,14 @@ pub(crate) struct GlyphCache {
 #[repr(C)]
 pub(crate) struct PreparedText {
     _private: [u8; 0],
+}
+
+#[repr(C)]
+pub(crate) struct ImageData {
+    pub(crate) rgba: *const u8,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) stride: u32,
 }
 
 #[repr(C)]
@@ -355,6 +382,7 @@ unsafe extern "C" {
         gradients: Gradients,
     ) -> bool;
     fn nsh_qt_request_frame(surface: Surface);
+    fn nsh_qt_image(surface: Surface, id: NodeId, pixels: ImageData, bounds: Rect) -> bool;
     pub(crate) fn nsh_qt_prepare_text(paragraph: &Paragraph) -> *mut PreparedText;
     pub(crate) fn nsh_qt_drop_text(prepared: NonNull<PreparedText>);
     pub(crate) fn nsh_qt_measure_text(prepared: NonNull<PreparedText>, width: f32) -> TextMeasure;

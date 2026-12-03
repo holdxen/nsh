@@ -4,6 +4,7 @@
 
 mod app;
 mod bridge;
+mod image;
 mod mount;
 mod text;
 

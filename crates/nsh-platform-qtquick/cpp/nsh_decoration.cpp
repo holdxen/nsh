@@ -1,4 +1,5 @@
 #include "utils.h"
+#include "nsh_image_item.h"
 
 #include <QMatrix4x4>
 #include <QPainter>
@@ -398,6 +399,13 @@ private:
 };
 
 NshItem::NshItem(std::uint32_t id) : id(id) {}
+
+void NshItem::setPicture(const ImagePixels *picture, std::size_t key, QRectF bounds) {
+    // The picture is a child item, under everything the view draws.
+    if (!image)
+        image = new NshImageItem(this);
+    image->setPicture(picture, key, bounds);
+}
 
 void NshItem::setDecoration(const Decoration &style) {
     bool hasBorder = false;

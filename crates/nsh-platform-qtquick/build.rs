@@ -15,6 +15,7 @@ fn main() {
                 "cpp/utils.cpp",
                 "cpp/nsh_text_item.cpp",
                 "cpp/nsh_decoration.cpp",
+                "cpp/nsh_image_item.cpp",
                 "cpp/nsh_transform.cpp",
             ]);
         #[cfg(feature = "qt-test")]

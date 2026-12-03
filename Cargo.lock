@@ -4119,6 +4119,7 @@ name = "nsh-platform-qtquick"
 version = "0.8.0"
 dependencies = [
  "cxx-qt-build",
+ "image",
  "log",
  "nsh-core",
  "nsh-engine",
