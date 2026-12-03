@@ -5,8 +5,18 @@ fn main() {
     {
         use cxx_qt_build::CxxQtBuilder;
 
-        for header in ["cpp/utils.h", "cpp/shared.h", "cpp/nsh_text_item.h"] {
-            println!("cargo::rerun-if-changed={header}");
+        for source in [
+            "cpp/utils.h",
+            "cpp/shared.h",
+            "cpp/nsh_text_item.h",
+            "cpp/utils.cpp",
+            "cpp/nsh_text_item.cpp",
+            "cpp/nsh_decoration.cpp",
+            "cpp/nsh_image_item.cpp",
+            "cpp/nsh_transform.cpp",
+            "tests/qtquick/host.cpp",
+        ] {
+            println!("cargo::rerun-if-changed={source}");
         }
         let builder = CxxQtBuilder::new()
             .qt_module("Gui")

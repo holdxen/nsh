@@ -3,6 +3,7 @@
 #include "nsh_image_item.h"
 
 #include <QKeyEvent>
+#include <QCloseEvent>
 
 #include <QGuiApplication>
 #include <QMouseEvent>
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -87,10 +89,34 @@ std::uint8_t modifiers(Qt::KeyboardModifiers value) {
 }
 }
 
+// All surfaces of one app share the mounted views: a window of the app's
+// own has its own surface (its own input, focus and scene graph), but the
+// nodes are created and destroyed by the one engine.
+struct NshItemTable {
+    std::vector<std::unique_ptr<NshItem>> nodes;
+    std::unordered_map<std::uint32_t, QQuickItem *> roots;
+
+    QQuickItem *rootFor(std::uint32_t id) const {
+        const auto it = roots.find(id);
+        return it == roots.end() ? nullptr : it->second;
+    }
+
+    QQuickItem *parentFor(std::uint32_t id) const {
+        if (auto *root = rootFor(id))
+            return root;
+        return id < nodes.size() ? nodes[id].get() : nullptr;
+    }
+};
+
 class NshSurface : public QQuickItem {
 public:
     NshSurface(std::uint32_t root, void *context, SurfaceCallbacks callbacks)
-        : context(context), root(root), callbacks(callbacks) {
+        : NshSurface(root, context, callbacks, std::make_shared<NshItemTable>()) {}
+
+    NshSurface(std::uint32_t root, void *context, SurfaceCallbacks callbacks,
+               std::shared_ptr<NshItemTable> shared)
+        : context(context), table(std::move(shared)), root(root), callbacks(callbacks) {
+        table->roots[root] = this;
         setAcceptedMouseButtons(Qt::LeftButton);
         setClip(true);
         connect(this, &QQuickItem::windowChanged, this, [this](QQuickWindow *next) {
@@ -146,7 +172,7 @@ public:
         focused = nullptr;
         if (window() && window()->mouseGrabberItem() == this)
             ungrabMouse();
-        nodes.clear();
+        table->nodes.clear();
     }
 
     void requestFrame() {
@@ -310,15 +336,30 @@ private:
     }
 
     void reportMetrics() {
+        if (callbacks.window_metrics && window()) {
+            const auto frame = window()->geometry();
+            const float scale = window()->effectiveDevicePixelRatio();
+            callbacks.window_metrics(context, root,
+                                     {float(frame.x()), float(frame.y()),
+                                      float(frame.width()), float(frame.height())},
+                                     {0, 0, float(width()), float(height())}, scale,
+                                     QGuiApplication::styleHints()->colorScheme()
+                                         == Qt::ColorScheme::Dark,
+                                     window()->isVisible(), window()->isActive(),
+                                     window()->visibility() == QWindow::Minimized);
+            return;
+        }
         callbacks.metrics(context, metrics());
     }
 
 public:
     NshItem *nodeFor(std::uint32_t id) { return node(id); }
+    void reportMetricsNow() { reportMetrics(); }
+    const std::shared_ptr<NshItemTable> table;
 
 private:
     NshItem *node(std::uint32_t id) const {
-        return id < nodes.size() ? nodes[id].get() : nullptr;
+        return id < table->nodes.size() ? table->nodes[id].get() : nullptr;
     }
 
     void detach(NshItem &item) {
@@ -335,14 +376,14 @@ private:
         if (op.kind == MountKind::View || op.kind == MountKind::Text) {
             // Images and scroll views are built like views; their kinds
             // only set their behaviour.
-            if (op.id == root || node(op.id))
+            if (table->rootFor(op.id) || node(op.id))
                 return;
-            if (op.id >= nodes.size())
-                nodes.resize(std::size_t(op.id) + 1);
+            if (op.id >= table->nodes.size())
+                table->nodes.resize(std::size_t(op.id) + 1);
             if (op.kind == MountKind::Text)
-                nodes[op.id] = std::make_unique<NshTextItem>(op.id);
+                table->nodes[op.id] = std::make_unique<NshTextItem>(op.id);
             else
-                nodes[op.id] = std::make_unique<NshItem>(op.id);
+                table->nodes[op.id] = std::make_unique<NshItem>(op.id);
             return;
         }
         auto *item = node(op.id);
@@ -351,7 +392,7 @@ private:
         const auto &r = op.rect;
         switch (op.kind) {
         case MountKind::Insert: {
-            QQuickItem *parent = op.parent == root ? static_cast<QQuickItem *>(this) : node(op.parent);
+            QQuickItem *parent = table->parentFor(op.parent);
             if (!parent)
                 break;
             item->reparentTo(parent);
@@ -372,9 +413,12 @@ private:
             break;
         case MountKind::Delete:
             detach(*item);
-            nodes[op.id].reset();
+            table->nodes[op.id].reset();
             break;
         case MountKind::Frame:
+            // A window root is sized by its own window, not by the layout.
+            if (table->rootFor(op.id))
+                break;
             item->setFrameOrigin(QPointF(r.x, r.y));
             item->setSize({r.width, r.height});
             break;
@@ -444,7 +488,6 @@ private:
     const std::uint32_t root;
     const SurfaceCallbacks callbacks;
     QMetaObject::Connection frameConnection, parentWidth, parentHeight;
-    std::vector<std::unique_ptr<NshItem>> nodes;
     std::vector<Hit> hits;
     QPointF pressPosition;
     std::uint32_t pressed = 0;
@@ -452,7 +495,64 @@ private:
     bool framePending = false;
 };
 
-int nsh_qt_run(Bytes title, int width, int height, void *context,
+class NshQuickWindow : public QQuickWindow {
+public:
+    NshQuickWindow(void *context, std::uint32_t root, WindowClosed closed)
+        : context(context), root(root), closed(closed) {}
+
+    void *const context;
+    const std::uint32_t root;
+    const WindowClosed closed;
+    bool closeAccepted = false;
+    bool closable = true;
+    bool closeOnPress = true;
+
+protected:
+    void closeEvent(QCloseEvent *event) override {
+        const bool accept = std::exchange(closeAccepted, false) || (closable && closeOnPress);
+        event->setAccepted(accept);
+        // Reporting now would let the engine delete this window from inside
+        // its own close event; post it to the next turn of the event loop.
+        QTimer::singleShot(0, this, [this] {
+            if (closed)
+                closed(context, root, 0);
+        });
+    }
+};
+
+// One window of the app's own: its own top-level window and surface. The
+// surface shares the primary surface's node table, so the engine still
+// mounts one tree, while input, focus and textures stay with this window.
+struct NshWindow {
+    NshWindow(NshSurface *primary, std::uint32_t root, Bytes title, int width, int height,
+              void *context, SurfaceCallbacks callbacks, WindowClosed closed)
+        : window(new NshQuickWindow(context, root, closed)) {
+        window->setTitle(QString::fromUtf8(reinterpret_cast<const char *>(title.data),
+                                           int(title.len)));
+        window->resize(width, height);
+        surface = std::make_unique<NshSurface>(root, context, callbacks, primary->table);
+        surface->attach(window->contentItem());
+        // A move does not resize the content item, but changes the frame the
+        // app sees; report it once the window settles on its new position.
+        auto report = [this] { surface->reportMetricsNow(); };
+        QObject::connect(window.get(), &QWindow::xChanged, surface.get(), report);
+        QObject::connect(window.get(), &QWindow::yChanged, surface.get(), report);
+        QObject::connect(window.get(), &QWindow::visibilityChanged, surface.get(), report);
+        QObject::connect(window.get(), &QWindow::activeChanged, surface.get(), report);
+        window->show();
+    }
+
+    ~NshWindow() {
+        surface->attach(nullptr);
+        surface.reset();
+        window.reset();
+    }
+
+    std::unique_ptr<NshQuickWindow> window;
+    std::unique_ptr<NshSurface> surface;
+};
+
+int nsh_qt_run(Bytes title, int width, int height, bool show, void *context,
                bool (*open)(void *, QQuickItem *), void (*close)(void *)) {
     if (QCoreApplication::instance())
         return -1;
@@ -464,7 +564,7 @@ int nsh_qt_run(Bytes title, int width, int height, void *context,
     window.setTitle(QString::fromUtf8(reinterpret_cast<const char *>(title.data), title.len));
     window.resize(width, height);
     const bool started = open(context, window.contentItem());
-    if (started)
+    if (started && show)
         window.show();
     const int result = started ? app.exec() : -2;
     close(context);
@@ -485,6 +585,83 @@ void nsh_qt_delete(NshSurface *surface) {
 
 void nsh_qt_set_parent(NshSurface *surface, QQuickItem *parent) {
     surface->attach(parent);
+}
+
+NshWindow *nsh_qt_window_new(NshSurface *primary, std::uint32_t root, Bytes title, int width,
+                             int height, void *context, SurfaceCallbacks callbacks,
+                             WindowClosed closed) {
+    if (!primary || !callbacks.window_metrics)
+        return nullptr;
+    return new NshWindow(primary, root, title, width, height, context, callbacks, closed);
+}
+
+void nsh_qt_window_delete(NshWindow *window) {
+    delete window;
+}
+
+void nsh_qt_window_set_title(NshWindow *window, Bytes title) {
+    window->window->setTitle(QString::fromUtf8(reinterpret_cast<const char *>(title.data),
+                                               int(title.len)));
+}
+
+void nsh_qt_window_set_visible(NshWindow *window, bool visible) {
+    if (visible)
+        window->window->show();
+    else
+        window->window->hide();
+}
+
+void nsh_qt_window_focus(NshWindow *window) {
+    window->window->raise();
+    window->window->requestActivate();
+}
+
+void nsh_qt_window_minimize(NshWindow *window, bool minimized) {
+    window->window->setWindowState(minimized ? Qt::WindowMinimized : Qt::WindowNoState);
+}
+
+void nsh_qt_window_set_mode(NshWindow *window, std::uint8_t mode) {
+    auto *qwindow = window->window.get();
+    switch (mode) {
+    case 1:
+        qwindow->setWindowState(Qt::WindowMaximized);
+        break;
+    case 2:
+        qwindow->setWindowState(Qt::WindowFullScreen);
+        break;
+    default:
+        qwindow->setWindowState(Qt::WindowNoState);
+        break;
+    }
+}
+
+void nsh_qt_window_set_close_policy(NshWindow *window, bool closable, bool closeOnPress) {
+    window->window->closable = closable;
+    window->window->closeOnPress = closeOnPress;
+}
+
+void nsh_qt_window_close(NshWindow *window) {
+    window->window->closeAccepted = true;
+    window->window->close();
+}
+
+void nsh_qt_window_set_bounds(NshWindow *window, Rect frame) {
+    window->window->setGeometry(int(frame.x), int(frame.y), int(frame.width), int(frame.height));
+}
+
+void nsh_qt_window_set_content_size(NshWindow *window, float width, float height) {
+    auto *qwindow = window->window.get();
+    const auto extra = qwindow->size() - qwindow->contentItem()->size().toSize();
+    qwindow->resize(int(width) + extra.width(), int(height) + extra.height());
+}
+
+void nsh_qt_window_set_resizable(NshWindow *window, bool resizable) {
+    auto flags = window->window->flags();
+    if (resizable)
+        flags |= Qt::WindowMaximizeButtonHint;
+    else
+        flags &= ~Qt::WindowMaximizeButtonHint;
+    window->window->setFlags(flags);
 }
 
 SurfaceMetrics nsh_qt_metrics(const NshSurface *surface) {

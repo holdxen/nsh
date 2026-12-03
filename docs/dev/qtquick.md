@@ -27,7 +27,7 @@ Two crates run bundles the way the other platforms' hosts do:
 
 Both call `nsh_platform_qtquick::init_logging()` before loading an app, so startup errors and `--trace` timings go to stderr, and `set_ui_sets(vec![nsh_base::registry()])`, so an app's `nsh/base` imports resolve. Both build `nsh/base` with its editor, emoji picker, highlight, plot, rich editor and terminal parts, so an app importing `nsh/base/plot` (the gallery) resolves too. An embedding app with its own logger keeps it.
 
-A TSX app renders in the host's window: each open `<Window>` root fills the one Qt surface, which the backend reports with `set_root_size` and follows as the surface resizes. Windows of the app's own share that surface instead of opening separate Qt windows: their moving, resizing and closing as independent windows are still to come.
+A TSX app's `<Window>` scenes open in independent `QQuickWindow`s. The standalone host window stays invisible for those apps, as on the other desktop hosts; a Rust root renders into the host window itself. Each app window has its own surface and reports its content size with `set_root_size`, so its root fills that window and follows resizes. `src/window.rs` applies titles, resizability, close policy, show/hide/focus, minimize/restore, modes and bounds from `SetAttributes` and `WindowRequest`, and reports `WindowEvent::State`, `Closed` and `ClosePress` back to the app; all surfaces share the engine's mounted views, so one tree drives them. Modal and transient parents, app-drawn title bars, `Center` and `RequestAttention`, per-window appearance and frame styles are still to come.
 
 ### Development and tests
 
@@ -39,7 +39,7 @@ A Rust integration creates an `AppView` on the host's Qt GUI thread after `QGuiA
 
 `load` replaces the current app. `stop` clears the app and leaves the surface ready to load again. Each `AppView` gets its own engine, mount tree, and host channel from its configuration. `run_app` creates a window and attaches the same `AppView` to its content item.
 
-The native integration test creates two containers in one QML window, clicks each one with Qt Test, resizes one container, and replaces, stops and destroys the other. It checks the pixels drawn by Qt. Run it on a desktop with Qt Qml and Qt Test available:
+The native integration test creates two containers in one QML window, clicks each one with Qt Test, resizes one container, and replaces, stops and destroys the other. It also opens an app's `<Window>` scenes as separate windows, resizes and closes them, and checks the pixels drawn by Qt in each. Run it on a desktop with Qt Qml and Qt Test available:
 
 ```sh
 cargo test -p nsh-platform-qtquick --features qt-test --test qtquick

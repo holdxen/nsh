@@ -12,6 +12,7 @@ mod log;
 mod mount;
 mod scroll;
 mod text;
+mod window;
 
 #[cfg(feature = "dev")]
 pub use app::run_dev;

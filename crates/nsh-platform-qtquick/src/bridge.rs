@@ -202,6 +202,10 @@ pub(crate) struct SurfaceCallbacks {
     pub(crate) wheel: extern "C" fn(*mut c_void, Surface, NodeId, f32, f32),
     pub(crate) focus: extern "C" fn(*mut c_void, Surface, NodeId),
     pub(crate) key: extern "C" fn(*mut c_void, Surface, NodeId, Bytes, u8, bool, u8),
+    /// Set for a window of the app's own: reports its frame and content
+    /// bounds, scale, appearance, visibility, focus and minimization.
+    pub(crate) window_metrics:
+        Option<extern "C" fn(*mut c_void, NodeId, Rect, Rect, f32, bool, bool, bool, bool)>,
 }
 
 #[repr(C)]
@@ -365,11 +369,21 @@ pub(crate) struct TextPaint {
     _private: [u8; 0],
 }
 
+#[repr(C)]
+pub(crate) struct NativeWindow {
+    _private: [u8; 0],
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub(crate) struct Window(pub(crate) NonNull<NativeWindow>);
+
 unsafe extern "C" {
     pub(crate) fn nsh_qt_run(
         title: Bytes,
         width: i32,
         height: i32,
+        show: bool,
         context: *mut c_void,
         open: extern "C" fn(*mut c_void, NonNull<c_void>) -> bool,
         close: extern "C" fn(*mut c_void),
@@ -381,6 +395,32 @@ unsafe extern "C" {
     ) -> *mut NativeSurface;
     pub(crate) fn nsh_qt_delete(surface: Surface);
     pub(crate) fn nsh_qt_set_parent(surface: Surface, parent: *mut c_void);
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn nsh_qt_window_new(
+        surface: Surface,
+        root: NodeId,
+        title: Bytes,
+        width: i32,
+        height: i32,
+        context: *mut c_void,
+        callbacks: SurfaceCallbacks,
+        closed: extern "C" fn(*mut c_void, NodeId, u8),
+    ) -> *mut NativeWindow;
+    pub(crate) fn nsh_qt_window_delete(window: Window);
+    pub(crate) fn nsh_qt_window_set_title(window: Window, title: Bytes);
+    pub(crate) fn nsh_qt_window_set_visible(window: Window, visible: bool);
+    pub(crate) fn nsh_qt_window_focus(window: Window);
+    pub(crate) fn nsh_qt_window_minimize(window: Window, minimized: bool);
+    pub(crate) fn nsh_qt_window_set_mode(window: Window, mode: u8);
+    pub(crate) fn nsh_qt_window_close(window: Window);
+    pub(crate) fn nsh_qt_window_set_close_policy(
+        window: Window,
+        closable: bool,
+        close_on_press: bool,
+    );
+    pub(crate) fn nsh_qt_window_set_bounds(window: Window, frame: Rect);
+    pub(crate) fn nsh_qt_window_set_content_size(window: Window, width: f32, height: f32);
+    pub(crate) fn nsh_qt_window_set_resizable(window: Window, resizable: bool);
     fn nsh_qt_metrics(surface: Surface) -> SurfaceMetrics;
     fn nsh_qt_clear(surface: Surface);
     fn post_to_main_thread(

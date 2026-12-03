@@ -97,6 +97,7 @@ impl AppView {
             wheel: crate::scroll::wheel,
             focus: crate::keys::focus,
             key: crate::keys::key,
+            window_metrics: None,
         };
         // SAFETY: The boxed context lives until the native surface is destroyed.
         let native = unsafe { bridge::nsh_qt_new(ROOT_ID, (&raw mut *session).cast(), callbacks) };
@@ -233,6 +234,9 @@ fn run(options: AppOptions, kind: LaunchKind) -> io::Result<()> {
         drop(cx.view.take());
     }
 
+    // The app declares its windows; the host window is invisible, as on the
+    // other desktop hosts. A Rust root renders into the host window itself.
+    let show = matches!(&kind, LaunchKind::Config(config) if matches!(config.app, nsh_engine::App::Rust(_)));
     let mut launch = Launch {
         kind: Some(kind),
         view: None,
@@ -245,6 +249,7 @@ fn run(options: AppOptions, kind: LaunchKind) -> io::Result<()> {
             options.title.as_str().into(),
             dimension(options.size.0)?,
             dimension(options.size.1)?,
+            show,
             (&raw mut launch).cast(),
             open,
             close,
@@ -266,6 +271,7 @@ fn run(options: AppOptions, kind: LaunchKind) -> io::Result<()> {
 pub(crate) struct Session {
     engine: RefCell<Option<Engine>>,
     pub(crate) mounter: RefCell<Mounter>,
+    pub(crate) windows: RefCell<crate::window::Windows>,
     surface: Cell<Option<Surface>>,
     environment: Cell<Environment>,
     scale: Arc<AtomicU32>,
@@ -282,6 +288,7 @@ impl Default for Session {
         Self {
             engine: RefCell::default(),
             mounter: RefCell::default(),
+            windows: RefCell::default(),
             surface: Cell::default(),
             environment: Cell::default(),
             scale: Arc::default(),
@@ -343,18 +350,15 @@ impl Session {
     pub(crate) fn stop(&mut self, surface: Surface) {
         let engine = self.engine.borrow_mut().take();
         drop(engine);
+        // Release the mounted views before their windows: Qt owns the items
+        // parented into a window and destroys them with it.
         surface.clear();
+        self.with_windows(|windows| windows.clear());
         self.mounter.replace(Mounter::default());
     }
 
     pub(crate) fn scale(&self) -> f32 {
         f32::from_bits(self.scale.load(Ordering::Relaxed))
-    }
-
-    /// The surface's size in points, as Qt last reported it: the size of
-    /// the one Qt surface the app's windows are shown in.
-    pub(crate) fn surface_size(&self) -> Size<nsh_core::Points> {
-        self.environment.get().window
     }
 
     /// What a view's image load goes through.
@@ -381,6 +385,17 @@ impl Session {
     }
     pub(crate) fn control(&self) -> Option<EngineControl> {
         self.engine.borrow().as_ref().map(Engine::control)
+    }
+
+    /// Applies a window command. Taking the table out lets Qt's callbacks
+    /// re-enter this surface while a window is being created or destroyed.
+    pub(crate) fn with_windows<R>(&self, f: impl FnOnce(&mut crate::window::Windows) -> R) -> R {
+        let mut windows = self.windows.take();
+        let result = f(&mut windows);
+        let nested = self.windows.take();
+        windows.merge(nested);
+        self.windows.replace(windows);
+        result
     }
 }
 
@@ -412,11 +427,6 @@ extern "C" fn update_metrics(context: *mut c_void, metrics: SurfaceMetrics) {
             cx.scale.store(env.pixel_ratio.to_bits(), Ordering::Relaxed);
             if env.window != previous.window {
                 control.resize(env.window);
-                // The app's windows of its own share this one surface, so
-                // their roots fill it at its new size.
-                cx.mounter
-                    .borrow_mut()
-                    .surface_resized(&control, env.window);
             }
             control.set_environment(env);
             // The engine lays the app out again at the new size on its own
@@ -426,7 +436,7 @@ extern "C" fn update_metrics(context: *mut c_void, metrics: SurfaceMetrics) {
     }
 }
 
-extern "C" fn frame(context: *mut c_void) {
+pub(crate) extern "C" fn frame(context: *mut c_void) {
     // SAFETY: Qt runs this callback while the GUI-thread session is live.
     let cx = unsafe { &*context.cast::<Session>() };
     if let Some(control) = cx.control() {

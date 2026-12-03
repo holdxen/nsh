@@ -42,14 +42,31 @@ fn config() -> EngineConfig {
     EngineConfig::new(Root::of::<Counter>())
 }
 
-/// An app whose root is a window of its own (`<Window>`): it opens into the
-/// one Qt surface and its content fills it.
+/// An app whose root is a window of its own (`<Window>`): it opens in an
+/// independent Qt window and its content fills that window.
 #[component]
 fn InWindow() -> impl IntoElement {
     window()
         .id("main")
         .open(true)
         .content(|| view().flex_1().bg(rgb(INITIAL)))
+}
+
+#[component]
+fn TwoWindows() -> impl IntoElement {
+    view()
+        .child(
+            window()
+                .id("first")
+                .open(true)
+                .content(|| view().flex_1().bg(rgb(INITIAL))),
+        )
+        .child(
+            window()
+                .id("second")
+                .open(true)
+                .content(|| view().flex_1().bg(rgb(PRESSED_ONCE))),
+        )
 }
 
 #[component]
@@ -373,6 +390,10 @@ unsafe extern "C" {
         context: *mut c_void,
         test: extern "C" fn(*mut c_void, NonNull<c_void>, NonNull<c_void>, NonNull<c_void>) -> bool,
     ) -> bool;
+    fn nsh_qt_test_app_window(index: i32) -> *mut c_void;
+    fn nsh_qt_test_window_resize(window: NonNull<c_void>, width: i32, height: i32);
+    fn nsh_qt_test_window_close(window: NonNull<c_void>);
+    fn nsh_qt_test_window_visible(window: NonNull<c_void>) -> bool;
     fn nsh_qt_test_click(window: NonNull<c_void>, x: i32, y: i32);
     fn nsh_qt_test_color(window: NonNull<c_void>, x: i32, y: i32, color: u32) -> bool;
     fn nsh_qt_test_resize(parent: NonNull<c_void>, width: i32, height: i32);
@@ -476,20 +497,55 @@ fn an_app_window_fills_the_surface(window: NonNull<c_void>, parent: NonNull<c_vo
         app.set_parent_item(Some(parent));
     }
     app.load(EngineConfig::new(Root::of::<InWindow>())).unwrap();
-    let pixel = |x, y, color| {
-        // SAFETY: The test runs on the GUI thread while the window stays live.
-        assert!(unsafe { nsh_qt_test_color(window, x, y, color) });
+    // The app's `<Window>` is a separate top-level window, not a view in the
+    // host's surface. Its root is reported at that window's content size.
+    let app_window = NonNull::new(unsafe { nsh_qt_test_app_window(0) }).expect("an app window");
+    let pixel = |target: NonNull<c_void>, x, y, color| {
+        // SAFETY: The test runs on the GUI thread while both windows stay live.
+        assert!(unsafe { nsh_qt_test_color(target, x, y, color) });
     };
-    // The window's root is reported at the surface's size, so its content
-    // fills the surface (which starts at (16, 12)) to the far corner. Before,
-    // the core laid it out at its content's own size.
-    pixel(20, 16, INITIAL);
-    pixel(245, 100, INITIAL);
-    // A later resize follows too: the root is reported at the new size.
-    // SAFETY: The native parent is still live on the GUI thread.
-    unsafe { nsh_qt_test_resize(parent, 180, 80) };
-    pixel(190, 88, INITIAL);
-    pixel(240, 100, HOST);
+    // SAFETY: The returned Qt window is live for this test's duration.
+    unsafe { nsh_qt_test_window_resize(app_window, 240, 90) };
+    pixel(app_window, 20, 20, INITIAL);
+    pixel(app_window, 230, 80, INITIAL);
+    // The host's surface keeps its own content; it is not the app window.
+    pixel(window, 20, 16, HOST);
+    // Resizing the app window re-reports its root size and follows it.
+    unsafe { nsh_qt_test_window_resize(app_window, 180, 80) };
+    pixel(app_window, 170, 70, INITIAL);
+    pixel(window, 20, 16, HOST);
+    // The user's close button reports ClosePress; the core's Close request
+    // then lets Qt close this window without touching the host's.
+    unsafe { nsh_qt_test_window_close(app_window) };
+    assert!(!unsafe { nsh_qt_test_window_visible(app_window) });
+    pixel(window, 20, 16, HOST);
+}
+
+fn app_windows_are_independent(parent: NonNull<c_void>) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The test host lends a live QQuickItem as the parent.
+    unsafe { app.set_parent_item(Some(parent)) };
+    app.load(EngineConfig::new(Root::of::<TwoWindows>()))
+        .unwrap();
+    // SAFETY: Both windows stay live for this test's duration.
+    let first = NonNull::new(unsafe { nsh_qt_test_app_window(0) }).expect("the first window");
+    let second = NonNull::new(unsafe { nsh_qt_test_app_window(1) }).expect("the second window");
+    assert!(first != second);
+    unsafe {
+        nsh_qt_test_window_resize(first, 200, 90);
+        nsh_qt_test_window_resize(second, 240, 120);
+    }
+    let color = |target, x, y, expected| {
+        assert!(unsafe { nsh_qt_test_color(target, x, y, expected) });
+    };
+    color(first, 10, 10, INITIAL);
+    color(first, 190, 80, INITIAL);
+    color(second, 10, 10, PRESSED_ONCE);
+    color(second, 230, 110, PRESSED_ONCE);
+    // Closing one leaves the other and its content alone.
+    unsafe { nsh_qt_test_window_close(first) };
+    assert!(!unsafe { nsh_qt_test_window_visible(first) });
+    color(second, 230, 110, PRESSED_ONCE);
 }
 
 fn embedded_apps_share_a_window(
@@ -687,6 +743,7 @@ extern "C" fn test(
 ) -> bool {
     let result = panic::catch_unwind(|| {
         an_app_window_fills_the_surface(window, left);
+        app_windows_are_independent(left);
         embedded_apps_share_a_window(window, left, right);
         gradient_backgrounds(window, left);
         keys_reach_the_focused_view(window, left);

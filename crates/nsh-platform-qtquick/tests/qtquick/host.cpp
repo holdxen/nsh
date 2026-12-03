@@ -47,6 +47,42 @@ extern "C" bool nsh_qt_test_host(void *context, bool (*test)(void *, QQuickWindo
     return QTest::qWaitForWindowExposed(&window, 5000) && test(context, &window, left, right);
 }
 
+// The window of the app's own opened by `<Window>`; the host's QML window
+// has its own title, so it is not returned here.
+extern "C" QQuickWindow *nsh_qt_test_app_window(int index) {
+    QQuickWindow *found = nullptr;
+    (void)QTest::qWaitFor([&] {
+        int seen = 0;
+        for (auto *candidate : QGuiApplication::topLevelWindows()) {
+            auto *window = qobject_cast<QQuickWindow *>(candidate);
+            if (window && window->title() != QStringLiteral("NSH Qt Quick embedding test")
+                && seen++ == index) {
+                found = window;
+                return true;
+            }
+        }
+        return false;
+    }, 5000);
+    return found;
+}
+
+extern "C" void nsh_qt_test_window_resize(QQuickWindow *window, int width, int height) {
+    window->resize(width, height);
+}
+
+extern "C" void nsh_qt_test_window_close(QQuickWindow *window) {
+    window->close();
+}
+
+extern "C" bool nsh_qt_test_window_visible(QQuickWindow *window) {
+    bool hidden = false;
+    (void)QTest::qWaitFor([&] {
+        hidden = !window->isVisible();
+        return hidden;
+    }, 5000);
+    return !hidden;
+}
+
 extern "C" void nsh_qt_test_click(QQuickWindow *window, int x, int y) {
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(x, y));
 }

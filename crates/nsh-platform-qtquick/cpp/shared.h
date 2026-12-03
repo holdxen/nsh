@@ -4,6 +4,7 @@
 #include <cstdint>
 
 class NshSurface;
+struct NshWindow;
 class QQuickItem;
 struct GlyphCache;
 struct PreparedText;
@@ -103,7 +104,17 @@ struct SurfaceCallbacks {
     // A key went down or up on the focused view (`kind`: 1 down, 2 up).
     void (*key)(void *, NshSurface *, std::uint32_t id, Bytes key, std::uint8_t modifiers,
                 bool repeat, std::uint8_t kind);
+    // Set on a window of the app's own: its frame and content bounds in
+    // points, its scale and appearance. Null on the main surface, whose
+    // `metrics` reports the surface instead.
+    void (*window_metrics)(void *, std::uint32_t root, Rect frame, Rect content, float scale,
+                           bool dark, bool visible, bool focused, bool minimized);
 };
+
+// The user asked to close an app window (`reason` matches CloseReason as a
+// u8). Called after Qt accepted or refused the close, never during the close
+// event, so the window's root can be removed safely.
+using WindowClosed = void (*)(void *, std::uint32_t root, std::uint8_t reason);
 
 struct TextRun {
     Bytes family;
@@ -127,11 +138,28 @@ struct TextMeasure {
 };
 
 extern "C" {
-int nsh_qt_run(Bytes title, int width, int height, void *context,
+int nsh_qt_run(Bytes title, int width, int height, bool show, void *context,
                bool (*open)(void *, QQuickItem *), void (*close)(void *));
 NshSurface *nsh_qt_new(std::uint32_t root, void *context, SurfaceCallbacks callbacks);
 void nsh_qt_delete(NshSurface *);
 void nsh_qt_set_parent(NshSurface *, QQuickItem *);
+// An app window owns a heap `QQuickWindow` and a surface sharing the primary
+// surface's node table. All calls are on the Qt GUI thread.
+NshWindow *nsh_qt_window_new(NshSurface *primary, std::uint32_t root, Bytes title, int width,
+                             int height, void *context, SurfaceCallbacks callbacks,
+                             WindowClosed closed);
+void nsh_qt_window_delete(NshWindow *);
+void nsh_qt_window_set_title(NshWindow *, Bytes title);
+void nsh_qt_window_set_visible(NshWindow *, bool visible);
+void nsh_qt_window_focus(NshWindow *);
+void nsh_qt_window_minimize(NshWindow *, bool minimized);
+// `mode`: 0 normal, 1 maximized, 2 full screen (WindowMode's discriminants).
+void nsh_qt_window_set_mode(NshWindow *, std::uint8_t mode);
+void nsh_qt_window_close(NshWindow *);
+void nsh_qt_window_set_close_policy(NshWindow *, bool closable, bool close_on_press);
+void nsh_qt_window_set_bounds(NshWindow *, Rect frame);
+void nsh_qt_window_set_content_size(NshWindow *, float width, float height);
+void nsh_qt_window_set_resizable(NshWindow *, bool resizable);
 SurfaceMetrics nsh_qt_metrics(const NshSurface *);
 void nsh_qt_clear(NshSurface *);
 void post_to_main_thread(NshSurface *, void *task, void (*call)(void *, void *), void (*drop)(void *));

@@ -103,12 +103,11 @@ impl Mounter {
         &mut self.interactions[index]
     }
 
-    /// A command for the surface or one of the app's views. A window of the
-    /// app's own opens into this surface (there is no second Qt window), so
-    /// its root is reported at the surface's size and the core lays it out
-    /// to fill the surface.
+    /// A command for the main window belongs to the host; a window of the
+    /// app's own gets its own Qt window.
     fn command(
         &mut self,
+        surface: Surface,
         control: &EngineControl,
         session: &Session,
         id: NodeId,
@@ -117,34 +116,26 @@ impl Mounter {
         let Command::Desktop(desktop) = command else {
             return;
         };
-        // The main window's commands are the host's.
         if id == nsh_core::ROOT_ID {
             return;
         }
-        if matches!(&**desktop, nsh_core::desktop::DesktopCommand::OpenWindow(_)) {
-            if !self.windows.contains(&id) {
-                self.windows.push(id);
+        use nsh_core::desktop::DesktopCommand;
+        match &**desktop {
+            DesktopCommand::OpenWindow(open) => {
+                if !self.windows.contains(&id) {
+                    self.windows.push(id);
+                }
+                session.with_windows(|windows| {
+                    windows.open(control, session, surface, id, open);
+                });
             }
-            self.report_root_size(control, session, id);
-        }
-    }
-
-    /// Reports root `id` at the surface's size: an app window fills the one
-    /// Qt surface.
-    fn report_root_size(&self, control: &EngineControl, session: &Session, id: NodeId) {
-        let size = session.surface_size();
-        if size.width > Points::ZERO && size.height > Points::ZERO {
-            control.set_root_size(id, size, EdgeInsets::default());
-        }
-    }
-
-    /// The host surface became `size`: the app's windows in it follow.
-    pub(crate) fn surface_resized(&mut self, control: &EngineControl, size: Size<Points>) {
-        if size.width <= Points::ZERO || size.height <= Points::ZERO {
-            return;
-        }
-        for id in &self.windows {
-            control.set_root_size(*id, size, EdgeInsets::default());
+            DesktopCommand::SetAttributes(attributes) => {
+                session.with_windows(|windows| windows.set_attributes(control, id, attributes));
+            }
+            DesktopCommand::Request(request) => {
+                session.with_windows(|windows| windows.request(control, id, request));
+            }
+            _ => {}
         }
     }
 
@@ -180,6 +171,7 @@ impl Mounter {
                 MountItem::Delete { id } => {
                     *self.interaction(*id) = Interaction::default();
                     self.windows.retain(|window| window != id);
+                    session.with_windows(|windows| windows.remove(*id));
                     MountOp::new(Kind::Delete, *id)
                 }
                 MountItem::Frame { id, frame } => {
@@ -368,7 +360,7 @@ impl Mounter {
                     continue;
                 }
                 MountItem::Command { id, command } => {
-                    self.command(control, session, *id, command);
+                    self.command(surface, control, session, *id, command);
                     continue;
                 }
                 MountItem::ViewProps { id, props } => {
