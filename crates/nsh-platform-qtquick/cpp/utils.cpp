@@ -324,7 +324,7 @@ protected:
 
     void keyPressEvent(QKeyEvent *event) override {
         sendKey(*this, event, 1);
-        if (auto *input = dynamic_cast<NshInputItem *>(focused))
+        if (auto *input = dynamic_cast<NshInputItem *>(live(focused)))
             input->edit(*this, event->key(), event->text());
         event->accept();
     }
@@ -335,7 +335,7 @@ protected:
     }
 
     void inputMethodEvent(QInputMethodEvent *event) override {
-        if (auto *input = dynamic_cast<NshInputItem *>(focused)) {
+        if (auto *input = dynamic_cast<NshInputItem *>(live(focused))) {
             input->compose(*this, event->preeditString(), event->commitString());
             event->accept();
         } else {
@@ -344,7 +344,7 @@ protected:
     }
 
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override {
-        auto *input = dynamic_cast<NshInputItem *>(focused);
+        auto *input = dynamic_cast<NshInputItem *>(live(focused));
         switch (query) {
         case Qt::ImEnabled:
             return input != nullptr;
@@ -448,10 +448,21 @@ private:
 
     // The view with the keyboard focus (`nullptr`: none), reported to the
     // engine as `FOCUSED`.
+    // Focus outlives a view's deletion in general; never cast a pointer the
+    // shared node table no longer owns.
+    NshItem *live(NshItem *item) const {
+        if (!item)
+            return nullptr;
+        for (const auto &entry : table->nodes)
+            if (entry.get() == item)
+                return item;
+        return nullptr;
+    }
+
     void setFocusItem(NshItem *item) {
         if (focused == item)
             return;
-        if (auto *old = dynamic_cast<NshInputItem *>(focused)) {
+        if (auto *old = dynamic_cast<NshInputItem *>(live(focused))) {
             if (callbacks.input_focus)
                 callbacks.input_focus(context, this, old->id, false);
         }
@@ -492,8 +503,20 @@ public:
             QMetaObject::invokeMethod(trayBridge, "finished");
         trayBridge = nullptr;
     }
+    // A mount can delete or replace the item holding focus (or the press).
+    // Drop our raw pointers before its owner frees it, or the next input
+    // event would dynamic_cast a dangling pointer.
+    void releasing(NshItem *item, std::uint32_t id) {
+        if (!item)
+            return;
+        if (focused == item)
+            setFocusItem(nullptr);
+        if (pressed == id)
+            pressed = 0;
+    }
+
     void setFocusFor(std::uint32_t id) { setFocusItem(id ? node(id) : nullptr); }
-    std::uint32_t focusedId() const { return focused ? focused->id : 0; }
+    std::uint32_t focusedId() const { auto *item = live(focused); return item ? item->id : 0; }
     void reportMetricsNow() { reportMetrics(); }
 
     void inputChanged(NshInputItem *item, Bytes text, std::uint32_t count, std::uint32_t start,
@@ -581,6 +604,7 @@ private:
             const bool visible = !old || old->isVisible();
             const qreal opacity = old ? old->opacity() : 1.0;
             const bool clips = old && old->clip();
+            releasing(old, op.id);
             table->nodes[op.id] = std::make_unique<NshInputItem>(op.id, op.flags, op.style);
             auto *input = static_cast<NshInputItem *>(table->nodes[op.id].get());
             if (parent)
@@ -631,6 +655,7 @@ private:
             detach(*item);
             break;
         case MountKind::Delete:
+            releasing(item, op.id);
             detach(*item);
             table->nodes[op.id].reset();
             break;
@@ -700,7 +725,7 @@ private:
                 }
             }
         }
-        if (auto *input = dynamic_cast<NshInputItem *>(focused))
+        if (auto *input = dynamic_cast<NshInputItem *>(live(focused)))
             input->click(*this, input->mapFromItem(this, pressPosition));
         return pressed != 0;
     }

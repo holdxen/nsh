@@ -447,6 +447,40 @@ fn Notifying() -> impl IntoElement {
     })
 }
 
+/// An input that disappears while it holds the keyboard focus.
+#[component]
+fn VanishingInput() -> impl IntoElement {
+    let show = signal(true);
+    let pressed = signal(false);
+    view()
+        .flex_1()
+        .bg(move || rgb(if pressed.get() { PRESSED_ONCE } else { INITIAL }))
+        .on_press(move |_: &()| pressed.set(true))
+        .child(
+            view()
+                .absolute()
+                .left(px(0.0))
+                .top(px(0.0))
+                .w(px(60.0))
+                .h(px(30.0))
+                .child(if show.get() {
+                    Some(nsh_core::element::input().flex_1())
+                } else {
+                    None
+                }),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(70.0))
+                .top(px(0.0))
+                .w(px(30.0))
+                .h(px(30.0))
+                .bg(rgb(PRESSED_TWICE))
+                .on_press(move |_: &()| show.set(false)),
+        )
+}
+
 /// Follows the Qt color scheme through the environment.
 #[component]
 fn DarkAware() -> impl IntoElement {
@@ -1128,6 +1162,33 @@ fn gradient_backgrounds(window: NonNull<c_void>, parent: NonNull<c_void>) {
     near(253, 55, 0xf3c623, 10);
 }
 
+fn a_deleted_focused_input_does_not_crash_a_press(
+    window: NonNull<c_void>,
+    parent: NonNull<c_void>,
+) {
+    let mut app = AppView::new().unwrap();
+    // SAFETY: The QML host lends a live parent for this test.
+    unsafe {
+        nsh_qt_test_resize(parent, 120, 80);
+        app.set_parent_item(Some(parent));
+    }
+    app.load(EngineConfig::new(Root::of::<VanishingInput>()))
+        .unwrap();
+    let pixel = |x, y, color| {
+        // SAFETY: The test runs on the GUI thread with a live window.
+        assert!(unsafe { nsh_qt_test_color(window, x, y, color) });
+    };
+    // Focus the input, then remove it with the button.
+    // SAFETY: The Qt test click targets this test's live window.
+    unsafe { nsh_qt_test_click(window, 40, 25) };
+    unsafe { nsh_qt_test_click(window, 100, 25) };
+    pixel(100, 25, PRESSED_TWICE);
+    // This press used to dynamic_cast the freed input and crash; the window
+    // still paints afterwards.
+    unsafe { nsh_qt_test_click(window, 40, 25) };
+    pixel(100, 25, PRESSED_TWICE);
+}
+
 fn dark_scheme_follows_qt(window: NonNull<c_void>, parent: NonNull<c_void>) {
     let mut app = AppView::new().unwrap();
     // SAFETY: The QML host lends a live parent for this test.
@@ -1244,6 +1305,7 @@ extern "C" fn test(
         notifications_answer_and_press(window, left);
         reports_shaders_unavailable(window, left);
         dark_scheme_follows_qt(window, left);
+        a_deleted_focused_input_does_not_crash_a_press(window, left);
         keys_reach_the_focused_view(window, left);
         typing_into_an_input(window, left);
         tab_moves_between_inputs(window, left);
