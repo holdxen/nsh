@@ -15,6 +15,7 @@ class NshSurface;
 QColor nshColor(std::uint32_t rgba);
 
 struct ImagePixels;
+class NshInputItem;
 
 class NshItem : public QQuickItem {
 public:
@@ -45,6 +46,10 @@ public:
     // Its frame origin, before its parent's content offset.
     QPointF frameOrigin;
 
+    // Avoids RTTI on input events: a stale item pointer then only needs to
+    // be live, not to have an intact vtable for dynamic_cast.
+    virtual NshInputItem *asInput() { return nullptr; }
+
     const std::uint32_t id;
     std::uint8_t pointerMode = 0;
     QMarginsF hitSlop;
@@ -72,6 +77,8 @@ private:
 class NshInputItem : public NshItem {
 public:
     NshInputItem(std::uint32_t id, std::uint8_t flags, std::uint32_t maxLength);
+
+    NshInputItem *asInput() override { return this; }
 
     void configure(std::uint8_t flags, std::uint32_t maxLength);
     // JS values based on an older edit count are stale and are dropped.

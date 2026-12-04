@@ -324,7 +324,7 @@ protected:
 
     void keyPressEvent(QKeyEvent *event) override {
         sendKey(*this, event, 1);
-        if (auto *input = dynamic_cast<NshInputItem *>(live(focused)))
+        if (auto *input = focusInput())
             input->edit(*this, event->key(), event->text());
         event->accept();
     }
@@ -335,7 +335,7 @@ protected:
     }
 
     void inputMethodEvent(QInputMethodEvent *event) override {
-        if (auto *input = dynamic_cast<NshInputItem *>(live(focused))) {
+        if (auto *input = focusInput()) {
             input->compose(*this, event->preeditString(), event->commitString());
             event->accept();
         } else {
@@ -344,7 +344,7 @@ protected:
     }
 
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override {
-        auto *input = dynamic_cast<NshInputItem *>(live(focused));
+        auto *input = focusInput();
         switch (query) {
         case Qt::ImEnabled:
             return input != nullptr;
@@ -459,10 +459,15 @@ private:
         return nullptr;
     }
 
+    NshInputItem *focusInput() const {
+        auto *item = live(focused);
+        return item ? item->asInput() : nullptr;
+    }
+
     void setFocusItem(NshItem *item) {
         if (focused == item)
             return;
-        if (auto *old = dynamic_cast<NshInputItem *>(live(focused))) {
+        if (auto *old = focusInput()) {
             if (callbacks.input_focus)
                 callbacks.input_focus(context, this, old->id, false);
         }
@@ -471,7 +476,7 @@ private:
         focused = item;
         if (item)
             item->focused = true;
-        if (auto *input = dynamic_cast<NshInputItem *>(item)) {
+        if (auto *input = item ? item->asInput() : nullptr) {
             if (callbacks.input_focus)
                 callbacks.input_focus(context, this, input->id, true);
         }
@@ -531,12 +536,12 @@ public:
     }
 
     void inputSelectAll(std::uint32_t id) {
-        if (auto *input = dynamic_cast<NshInputItem *>(node(id)))
+        if (auto *input = node(id) ? node(id)->asInput() : nullptr)
             input->selectAll(*this);
     }
 
     void inputInsertText(std::uint32_t id, const QString &text) {
-        if (auto *input = dynamic_cast<NshInputItem *>(node(id)))
+        if (auto *input = node(id) ? node(id)->asInput() : nullptr)
             input->insert(*this, text);
     }
 
@@ -719,13 +724,13 @@ private:
             // Inputs need no press handler to take the keyboard focus.
             for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
                 auto *candidate = node(it->id);
-                if (auto *input = dynamic_cast<NshInputItem *>(candidate)) {
+                if (auto *input = candidate ? candidate->asInput() : nullptr) {
                     setFocusItem(input);
                     break;
                 }
             }
         }
-        if (auto *input = dynamic_cast<NshInputItem *>(live(focused)))
+        if (auto *input = focusInput())
             input->click(*this, input->mapFromItem(this, pressPosition));
         return pressed != 0;
     }
@@ -1643,7 +1648,7 @@ std::uint32_t nsh_qt_focused(const NshSurface *surface) {
 
 void nsh_qt_input_value(NshSurface *surface, std::uint32_t id, Bytes text, std::uint32_t count) {
     auto *item = surface ? surface->nodeFor(id) : nullptr;
-    if (auto *input = dynamic_cast<NshInputItem *>(item))
+    if (auto *input = item ? item->asInput() : nullptr)
         input->setValue(text, count);
 }
 
@@ -1661,7 +1666,7 @@ void nsh_qt_input_insert_text(NshSurface *surface, std::uint32_t id, Bytes text)
 
 void nsh_qt_input_content(NshSurface *surface, std::uint32_t id, Rect content) {
     auto *item = surface ? surface->nodeFor(id) : nullptr;
-    if (auto *input = dynamic_cast<NshInputItem *>(item))
+    if (auto *input = item ? item->asInput() : nullptr)
         input->setContent(content);
 }
 
